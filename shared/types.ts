@@ -1,0 +1,98 @@
+export interface Character {
+  id: string;
+  name: string;
+  look: string;
+  outfit: string;
+}
+
+export const FRAMINGS = ["wide", "medium", "close-up", "over-shoulder", "insert"] as const;
+export type Framing = (typeof FRAMINGS)[number];
+
+export interface Line {
+  /** Id of a known character, or a name Anya typed for anyone else. */
+  speaker: string;
+  text: string;
+}
+
+/** What the LLM returns for one shot, once it has passed validation. */
+export interface ShotDraft {
+  n: number;
+  duration: number;
+  /** Where and when, e.g. "Rooftop restaurant, evening". */
+  setting: string;
+  framing: Framing;
+  /** Ids of known characters visible in the frame. Extras live in `action`. */
+  characters: string[];
+  /** Only clothes that differ from the character's default outfit. */
+  outfits: Record<string, string>;
+  action: string;
+  line: Line | null;
+}
+
+export type TakeStatus = "queued" | "generating" | "ready" | "failed";
+
+export interface Take {
+  id: string;
+  status: TakeStatus;
+  createdAt: number;
+  startedAt: number | null;
+  /** Frozen when generation starts, so edits made in the queue still count. */
+  prompt: string | null;
+  imageUrl: string | null;
+  error: string | null;
+}
+
+export interface Shot extends ShotDraft {
+  id: string;
+  takes: Take[];
+  /** The take Anya is looking at. */
+  selectedTakeId: string | null;
+  approvedTakeId: string | null;
+}
+
+export interface Issue {
+  /** Shot number, or null when the whole answer is affected. */
+  shot: number | null;
+  /** For Anya. */
+  message: string;
+  /** For the LLM. */
+  hint: string;
+}
+
+export type Breakdown =
+  | { status: "running"; repair: number; issues: Issue[]; startedAt: number }
+  | { status: "failed"; reason: "llm" | "validation"; message: string; issues: Issue[] }
+  | { status: "done"; repairs: number; warnings: Issue[] };
+
+export interface Scene {
+  id: string;
+  createdAt: number;
+  title: string;
+  text: string;
+  breakdown: Breakdown;
+  shots: Shot[];
+}
+
+export interface LlmInfo {
+  provider: string;
+  model: string;
+  ready: boolean;
+  demo: boolean;
+}
+
+/** How often the server proves that the event stream is alive. */
+export const HEARTBEAT_MS = 3000;
+
+/** Everything the UI needs; pushed as a whole on every change. */
+export interface AppState {
+  llm: LlmInfo;
+  characters: Character[];
+  scenes: Scene[];
+}
+
+export interface ShotPatch {
+  duration: number;
+  action: string;
+  outfits: Record<string, string>;
+  line: Line | null;
+}
