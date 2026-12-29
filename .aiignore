@@ -1,0 +1,7 @@
+# Файли, які AI-асистентам читати не треба (JetBrains AI та інші, що знають .aiignore).
+# Claude Code цей файл не читає: для нього те саме задано в .claude/settings.json.
+.env
+data/
+node_modules/
+dist/
+*.log
