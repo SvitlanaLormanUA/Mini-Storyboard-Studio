@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { buildImagePrompt } from "../shared/prompt.ts";
-import { checkShot } from "../shared/rules.ts";
+import { checkShot, usedCharacters } from "../shared/rules.ts";
 import { activeTake, readyTakes, shotStatus } from "../shared/status.ts";
 import type { Character, Scene, Shot, ShotPatch, Take } from "../shared/types.ts";
 import { breakDownScene } from "./breakdown/run.ts";
@@ -53,8 +53,7 @@ export class Studio {
     if (store.scenes.some((scene) => scene.breakdown.status === "running")) {
       throw new UserError(409, "Зачекайте, поки LLM поділить сцену на шоти.");
     }
-    const shots = store.scenes.flatMap((scene) => scene.shots);
-    if (shots.some((shot) => shot.characters.includes(id) || shot.line?.speaker === id)) {
+    if (usedCharacters(store.scenes).has(id)) {
       throw new UserError(409, `${character.name} є в шотах, тому видалити не можна.`);
     }
     store.characters.splice(index, 1);

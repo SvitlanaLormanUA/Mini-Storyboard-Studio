@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usedCharacters } from "../../shared/rules.ts";
 import type { Scene } from "../../shared/types.ts";
 import { call } from "./api.ts";
 import { Board } from "./components/Board.tsx";
@@ -27,6 +28,8 @@ export function App() {
 
   const { scenes, characters, llm } = state;
   const scene = hash === NEW ? undefined : (scenes.find((s) => s.id === hash) ?? scenes.at(-1));
+
+  const used = usedCharacters(scenes);
 
   const create = (text: string) =>
     act(async () => setHash((await call("createScene", {}, { text })).id));
@@ -81,6 +84,7 @@ export function App() {
           key="new"
           llm={llm}
           characters={characters}
+          used={used}
           scenes={scenes}
           onOpen={setHash}
           onSubmit={create}
@@ -98,6 +102,7 @@ export function App() {
             key={scene.id}
             llm={llm}
             characters={characters}
+            used={used}
             initialText={scene.text}
             act={act}
             onSubmit={async (text) => {

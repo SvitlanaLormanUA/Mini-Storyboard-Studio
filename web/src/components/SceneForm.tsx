@@ -11,6 +11,8 @@ import { Textarea } from "../ui/shadcn/textarea.tsx";
 interface Props {
   llm: LlmInfo;
   characters: Character[];
+  /** Ids of the characters who are already in shots. */
+  used: ReadonlySet<string>;
   initialText?: string;
   /** Earlier scenes to go back to. */
   scenes?: Scene[];
@@ -23,6 +25,7 @@ interface Props {
 export function SceneForm({
   llm,
   characters,
+  used,
   initialText = "",
   scenes = [],
   onOpen = () => {},
@@ -90,7 +93,7 @@ export function SceneForm({
             </ol>
           </section>
         )}
-        <CharacterList characters={characters} act={act} />
+        <CharacterList characters={characters} used={used} act={act} />
       </aside>
     </main>
   );

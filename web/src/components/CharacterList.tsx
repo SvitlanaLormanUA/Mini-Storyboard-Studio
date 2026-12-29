@@ -16,6 +16,8 @@ import { Input } from "../ui/shadcn/input.tsx";
 
 interface Props {
   characters: Character[];
+  /** Ids of those who are in shots and have to stay. */
+  used: ReadonlySet<string>;
   act: Act;
 }
 
@@ -26,7 +28,7 @@ const FIELDS = [
 ] as const;
 
 /** Everyone the LLM may put into a shot. */
-export function CharacterList({ characters, act }: Props) {
+export function CharacterList({ characters, used, act }: Props) {
   const [adding, setAdding] = useState(false);
 
   return (
@@ -45,17 +47,26 @@ export function CharacterList({ characters, act }: Props) {
               <p className="text-muted-foreground">{c.look}</p>
               <p className="text-muted-foreground">{c.outfit}</p>
             </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              aria-label={`Видалити персонажа ${c.name}`}
-              title="Видалити"
-              onClick={() => act(() => call("removeCharacter", { characterId: c.id }, {}))}
-            >
-              <Trash2 />
-            </Button>
+            {used.has(c.id) ? (
+              <span
+                className="shrink-0 text-xs text-muted-foreground"
+                title="Видалити можна лише того, кого немає в шотах"
+              >
+                є в шотах
+              </span>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground"
+                aria-label={`Видалити персонажа ${c.name}`}
+                title="Видалити"
+                onClick={() => act(() => call("removeCharacter", { characterId: c.id }, {}))}
+              >
+                <Trash2 />
+              </Button>
+            )}
           </div>
         )}
       </DataList>

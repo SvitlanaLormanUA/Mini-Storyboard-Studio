@@ -1,4 +1,4 @@
-import type { Character, Issue, ShotDraft } from "./types.ts";
+import type { Character, Issue, Scene, ShotDraft } from "./types.ts";
 
 export const MIN_DURATION = 2;
 export const MAX_DURATION = 6;
@@ -66,4 +66,10 @@ export function checkShot(
   }
 
   return issues;
+}
+
+/** Ids of characters who are in some shot or speak in it: these can't be removed. */
+export function usedCharacters(scenes: Scene[]): Set<string> {
+  const shots = scenes.flatMap((scene) => scene.shots);
+  return new Set(shots.flatMap((s) => (s.line ? [...s.characters, s.line.speaker] : s.characters)));
 }
