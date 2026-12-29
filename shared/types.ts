@@ -110,7 +110,8 @@ export const MIN_PASSWORD = 8;
 
 export interface User {
   email: string;
-  /** Opened the link from a letter or came from Google: the address is really theirs. */
+  /** Opened the link from a letter or came from Google: the address is really theirs.
+   *  Always true while the server can't send letters. */
   verified: boolean;
 }
 
@@ -118,6 +119,8 @@ export interface User {
 export interface AppState {
   user: User;
   llm: LlmInfo;
+  /** The server can send letters. */
+  mailReady: boolean;
   characters: Character[];
   scenes: Scene[];
   /** Emails with access to the user's scenes, by scene id. */

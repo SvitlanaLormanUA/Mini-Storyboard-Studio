@@ -104,9 +104,10 @@ interface Deps {
   sharing: Sharing;
   signInOptions: SignInOptions;
   llmInfo: () => LlmInfo;
+  mailReady: () => boolean;
 }
 
-export function createApp({ auth, workspaces, sharing, signInOptions, llmInfo }: Deps) {
+export function createApp({ auth, workspaces, sharing, signInOptions, llmInfo, mailReady }: Deps) {
   // The Vite proxy runs on this computer and passes on the visitor's address.
   const app = Fastify({ trustProxy: "127.0.0.1" });
 
@@ -206,6 +207,7 @@ export function createApp({ auth, workspaces, sharing, signInOptions, llmInfo }:
         const state: AppState = {
           user,
           llm: llmInfo(),
+          mailReady: mailReady(),
           characters,
           scenes,
           people,

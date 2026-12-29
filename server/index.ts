@@ -11,13 +11,22 @@ import { Sharing } from "./sharing.ts";
 import { Workspaces } from "./workspaces.ts";
 
 function setUp() {
-  const { llm, llmInfo, mail, port, appUrl, authSecret, google } = readConfig();
+  const { llm, llmInfo, mail, mailReady, port, appUrl, authSecret, google } = readConfig();
   const client: Llm = llmInfo.demo ? createDemoLlm() : createLlmClient(llm);
   console.log(`LLM: ${llmInfo.provider} (${llmInfo.model})`);
   if (!llmInfo.ready) {
     console.log("Немає LLM_API_KEY: додайте ключ у .env або поставте LLM_PROVIDER=demo.");
   }
-  return { client, info: llmInfo, mailer: createMailer(mail), port, appUrl, authSecret, google };
+  return {
+    client,
+    info: llmInfo,
+    mailer: createMailer(mail),
+    mailReady,
+    port,
+    appUrl,
+    authSecret,
+    google,
+  };
 }
 
 let current = setUp();
@@ -28,13 +37,15 @@ const workspaces = new Workspaces({
   generate: createFakeGenerator(),
 });
 const { appUrl, google } = current;
-const sharing = new Sharing({ db, appUrl, mailer: () => current.mailer });
+const mailReady = () => current.mailReady;
+const sharing = new Sharing({ db, appUrl, mailReady, mailer: () => current.mailer });
 const auth = await createAuth({
   db,
   secret: current.authSecret,
   appUrl,
   google,
   onVerified: (email) => sharing.notify(email),
+  mailReady,
   mailer: () => current.mailer,
 });
 const app = createApp({
@@ -43,6 +54,7 @@ const app = createApp({
   sharing,
   signInOptions: { google: google !== undefined },
   llmInfo: () => current.info,
+  mailReady,
 });
 
 // `tsx watch` ignores dotfiles even with --include, so pick up a new key here.

@@ -14,6 +14,7 @@ interface Options {
   /** Address of the interface, for the links in letters. */
   appUrl: string;
   mailer: () => Mailer;
+  mailReady: () => boolean;
   google?: { clientId: string; clientSecret: string } | undefined;
   onVerified: (email: string) => void;
 }
@@ -25,7 +26,7 @@ const IP_HEADER = "x-client-ip";
 
 /** Accounts, passwords and sessions: all of it is Better Auth, this is only the setup. */
 export async function createAuth(options: Options) {
-  const { db, secret, appUrl, mailer, google, onVerified } = options;
+  const { db, secret, appUrl, mailer, mailReady, google, onVerified } = options;
   // Not awaited: a slow answer would show that the account exists.
   const sendLater = (mail: Mail) =>
     void mailer()(mail).catch((error) => console.error("Лист не надіслано:", error));
@@ -56,6 +57,7 @@ export async function createAuth(options: Options) {
       sendOnSignUp: true,
       expiresIn: 3 * 24 * 60 * 60,
       sendVerificationEmail: async ({ user, token }) => {
+        if (!mailReady()) return;
         sendLater({
           to: user.email,
           subject: "Підтвердьте пошту в Mini Storyboard Studio",

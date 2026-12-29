@@ -43,6 +43,7 @@ export function readConfig() {
       smtpUrl: get("SMTP_URL") ?? "",
       from: get("MAIL_FROM") ?? "Mini Storyboard Studio <noreply@localhost>",
     } satisfies MailConfig,
+    mailReady: get("SMTP_URL") !== undefined,
     appUrl: (get("APP_URL") ?? "http://localhost:5173").replace(/\/+$/, ""),
     google:
       get("GOOGLE_CLIENT_ID") && get("GOOGLE_CLIENT_SECRET")

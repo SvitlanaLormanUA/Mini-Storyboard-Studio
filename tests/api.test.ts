@@ -16,12 +16,13 @@ import { HEARTBEAT_MS, SIGNED_OUT, type AppState } from "../shared/types.ts";
 
 const PASSWORD = "correct horse";
 
-async function start(google?: { clientId: string; clientSecret: string }) {
+async function start(google?: { clientId: string; clientSecret: string }, hasMail = true) {
+  const mailReady = () => hasMail;
   const db = openDatabase(join(mkdtempSync(join(tmpdir(), "api-")), "studio.db"));
   const generate = async () => ({ imageUrl: "https://example.com/a.jpg" });
   const letters: Mail[] = [];
   const mailer = () => async (mail: Mail) => void letters.push(mail);
-  const sharing = new Sharing({ db, mailer, appUrl: "http://studio.test" });
+  const sharing = new Sharing({ db, mailer, mailReady, appUrl: "http://studio.test" });
   const auth = await createAuth({
     db,
     google,
@@ -29,6 +30,7 @@ async function start(google?: { clientId: string; clientSecret: string }) {
     secret: "a secret only for tests, long enough",
     appUrl: "http://studio.test",
     mailer,
+    mailReady,
   });
   const workspaces = new Workspaces({ db, llm: createDemoLlm(0), generate });
   const llmInfo = () => ({ provider: "demo", model: "demo", ready: true, demo: true });
@@ -38,6 +40,7 @@ async function start(google?: { clientId: string; clientSecret: string }) {
     sharing,
     signInOptions: { google: google !== undefined },
     llmInfo,
+    mailReady,
   });
   await app.ready();
 
@@ -442,6 +445,27 @@ describe("sharing", () => {
     const payload = { email: "friend@example.com" };
     expect((await oleh.app.inject({ method: "POST", url, payload })).statusCode).toBe(403);
     expect(letters).toHaveLength(before);
+  });
+});
+
+describe("without a mail server", () => {
+  it("shares without asking anyone to confirm an email", async () => {
+    const { app, signUp, letters } = await start(undefined, false);
+    const anya = await signUp("anya@example.com");
+    const oleh = await signUp("oleh@example.com");
+    expect(letters).toEqual([]);
+    await anya.app.inject({ method: "POST", url: "/api/scenes", payload: { text: SAMPLE_SCENE } });
+    const scene = anya.store.scenes[0]!;
+    await vi.waitFor(() => expect(scene.breakdown.status).toBe("done"));
+    const url = `/api/scenes/${scene.id}/people`;
+    const payload = { email: "oleh@example.com" };
+    expect((await anya.app.inject({ method: "POST", url, payload })).statusCode).toBe(200);
+
+    const { states, socket } = await listen(app, oleh.cookie);
+    await vi.waitFor(() => expect(states.length).toBeGreaterThan(0));
+    expect(states[0]).toMatchObject({ mailReady: false, user: { verified: true } });
+    expect(states[0]?.shared).toHaveLength(1);
+    socket.terminate();
   });
 });
 

@@ -22,12 +22,15 @@ interface Share {
 interface Deps {
   db: DatabaseSync;
   mailer: () => Mailer;
+  /** Without a mail server nobody could confirm an email, so nobody is asked to. */
+  mailReady: () => boolean;
   appUrl: string;
 }
 
 /**
  * Who may look at whose scene. Access belongs to an email, so a person can be invited before
- * they have an account, and works only once that email is confirmed: otherwise anyone could
+ * they have an account, and works only once that email is confirmed, if letters can be sent:
+ * otherwise anyone could
  * sign up with somebody else's address.
  */
 export class Sharing {
@@ -95,11 +98,11 @@ export class Sharing {
     return this.deps.db
       .prepare(
         `SELECT owner_id, scene_id, owner.email, created_at, announced FROM shares
-         JOIN user AS viewer ON viewer.email = shares.email AND viewer.emailVerified = 1
+         JOIN user AS viewer ON viewer.email = shares.email AND (viewer.emailVerified = 1 OR ?)
          JOIN user AS owner ON owner.id = owner_id
          WHERE viewer.id = ? ORDER BY shares.rowid`,
       )
-      .all(userId)
+      .all(this.deps.mailReady() ? 0 : 1, userId)
       .map((row) => ({
         owner: { id: String(row["owner_id"]), email: String(row["email"]) },
         sceneId: String(row["scene_id"]),
@@ -118,6 +121,7 @@ export class Sharing {
   }
 
   isVerified(userId: string): boolean {
+    if (!this.deps.mailReady()) return true;
     const row = this.deps.db.prepare("SELECT emailVerified FROM user WHERE id = ?").get(userId);
     return row?.["emailVerified"] === 1;
   }

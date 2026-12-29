@@ -50,7 +50,7 @@ function Workspace({ state, online, onSignOut }: WorkspaceProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
 
-  const { user, scenes, characters, llm, people, shared, notifications } = state;
+  const { user, scenes, characters, llm, people, shared, notifications, mailReady } = state;
   const guest = shared.find((s) => s.scene.id === hash);
   const own = scenes.find((s) => s.id === hash);
   const unavailable = hash !== "" && hash !== NEW && !guest && !own;
@@ -207,6 +207,7 @@ function Workspace({ state, online, onSignOut }: WorkspaceProps) {
         <ShareDialog
           sceneId={sharingId}
           user={user}
+          mailReady={mailReady}
           people={people[sharingId] ?? []}
           onClose={() => setSharingId(null)}
         />

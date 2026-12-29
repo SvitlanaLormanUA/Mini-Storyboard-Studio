@@ -65,7 +65,7 @@ export function takeGoogleError(): string | null {
   const code = new URLSearchParams(location.search).get("error");
   if (!code) return null;
   if (code === "account_not_linked") {
-    return "Акаунт із цією поштою вже є, але пошту не підтверджено. Увійдіть із паролем і відкрийте посилання з листа, тоді працюватиме й Google.";
+    return "Акаунт із цією поштою вже є, тож увійдіть із паролем. Google запрацює, коли пошту буде підтверджено.";
   }
   if (code === "access_denied") return "Вхід через Google скасовано.";
   return "Не вдалося увійти через Google. Спробуйте ще раз або увійдіть із паролем.";

@@ -17,12 +17,13 @@ import { SendVerification } from "./VerifyEmail.tsx";
 interface Props {
   sceneId: string;
   user: User;
+  mailReady: boolean;
   /** Emails that already have access. */
   people: string[];
   onClose: () => void;
 }
 
-export function ShareDialog({ sceneId, user, people, onClose }: Props) {
+export function ShareDialog({ sceneId, user, mailReady, people, onClose }: Props) {
   const [email, setEmail] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,8 +46,10 @@ export function ShareDialog({ sceneId, user, people, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>Поділитися сценою</DialogTitle>
           <DialogDescription>
-            Людина отримає лист із посиланням. Вона бачитиме шоти, кадри й прогрес, але нічого не
-            зможе змінити.
+            {mailReady
+              ? "Людина отримає лист із посиланням."
+              : "Сцена з'явиться в акаунті з цією поштою. Лист не надійде, бо пошту на сервері не налаштовано."}{" "}
+            Людина бачитиме шоти, кадри й прогрес, але нічого не зможе змінити.
           </DialogDescription>
         </DialogHeader>
         {user.verified ? (
