@@ -70,7 +70,7 @@ export function ResetPassword({ token }: { token: string }) {
       <Button
         type="button"
         variant="link"
-        className="h-auto justify-self-start p-0"
+        className="h-auto justify-self-center p-0"
         onClick={leave}
       >
         На сторінку входу

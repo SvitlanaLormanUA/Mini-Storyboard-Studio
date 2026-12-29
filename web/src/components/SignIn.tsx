@@ -143,13 +143,13 @@ export function SignIn({ onSignIn }: { onSignIn: () => void }) {
         <Button
           type="button"
           variant="link"
-          className="h-auto justify-self-start p-0"
+          className="h-auto justify-self-center p-0"
           onClick={() => switchTo("forgot")}
         >
           Забули пароль?
         </Button>
       )}
-      <p className="text-muted-foreground">
+      <p className="text-center text-muted-foreground">
         {question}{" "}
         <Button
           type="button"
