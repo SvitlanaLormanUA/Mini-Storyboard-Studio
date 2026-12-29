@@ -1,4 +1,4 @@
-import type { Character, Scene, Shot, ShotPatch } from "./types.ts";
+import type { Character, Notification, Scene, Shot, ShotPatch } from "./types.ts";
 
 type SceneRef = { sceneId: string };
 type ShotRef = SceneRef & { shotId: string };
@@ -16,6 +16,12 @@ export interface Api {
   selectTake: { params: ShotRef; body: { takeId: string }; data: Shot };
   approveTake: { params: ShotRef; body: { takeId: string }; data: Shot };
   removeApproval: { params: ShotRef; body: Empty; data: Shot };
+  /** Of one scene, or all of them. */
+  readNotifications: {
+    params: Empty;
+    body: { sceneId?: string | undefined };
+    data: Notification[];
+  };
   /** Both return the emails that have access now. */
   shareScene: { params: SceneRef; body: { email: string }; data: string[] };
   unshareScene: { params: SceneRef & { email: string }; body: Empty; data: string[] };
@@ -42,6 +48,7 @@ export const ROUTES: Record<Action, Route> = {
   selectTake: { method: "PUT", path: `${SHOT}/selection` },
   approveTake: { method: "PUT", path: `${SHOT}/approval` },
   removeApproval: { method: "DELETE", path: `${SHOT}/approval` },
+  readNotifications: { method: "POST", path: "/api/notifications/read" },
   shareScene: { method: "POST", path: "/api/scenes/:sceneId/people" },
   unshareScene: { method: "DELETE", path: "/api/scenes/:sceneId/people/:email" },
 };

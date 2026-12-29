@@ -83,6 +83,10 @@ function createHandlers({ studio, sharing, user }: Context): Handlers {
       body: noBody,
       run: ({ sceneId, shotId }) => studio.removeApproval(sceneId, shotId),
     },
+    readNotifications: {
+      body: z.object({ sceneId: z.string().optional() }),
+      run: (_, { sceneId }) => studio.readNotifications(sceneId),
+    },
     shareScene: {
       body: z.object({ email: z.string().max(254) }),
       run: ({ sceneId }, { email }) => sharing.share(user, studio.sceneToShare(sceneId).id, email),
@@ -142,6 +146,19 @@ export function createApp({ auth, workspaces, sharing, signInOptions, llmInfo }:
       return [{ scene, owner: owner.email, characters }];
     });
 
+  /** Here and not when sharing: the person may have no account or no confirmed email yet. */
+  const announceShared = (userId: string) => {
+    const fresh = sharing.sharedWith(userId).filter(({ announced }) => !announced);
+    if (fresh.length === 0) return;
+    const { store } = workspaces.get(userId);
+    for (const { owner, sceneId, createdAt } of fresh) {
+      const scene = workspaces.get(owner.id).store.scenes.find((s) => s.id === sceneId);
+      if (scene) store.addNotification(scene, { type: "shared", owner: owner.email }, createdAt);
+    }
+    sharing.markAnnounced(userId);
+    store.commit();
+  };
+
   app.get("/api/sign-in-options", () => ({ data: signInOptions }));
 
   /** Sign-up, sign-in, sign-out and password reset. Answers in the shape of Better Auth. */
@@ -182,17 +199,26 @@ export function createApp({ auth, workspaces, sharing, signInOptions, llmInfo }:
       const { id, email } = session.user;
       const { store } = workspaces.get(id);
       const send = () => {
-        const { characters, scenes } = store;
+        const { characters, scenes, notifications } = store;
         const user = { email, verified: sharing.isVerified(id) };
         const people = sharing.people(id);
         const shared = sharedScenes(id);
-        const state: AppState = { user, llm: llmInfo(), characters, scenes, people, shared };
+        const state: AppState = {
+          user,
+          llm: llmInfo(),
+          characters,
+          scenes,
+          people,
+          shared,
+          notifications,
+        };
         socket.send(JSON.stringify(state));
       };
       // The boards of other people move too, and the list of them changes with the access.
       let stores: (() => void)[] = [];
       const watch = () => {
         for (const stop of stores) stop();
+        announceShared(id);
         const owners = new Set([id, ...sharing.sharedWith(id).map(({ owner }) => owner.id)]);
         stores = [...owners].map((owner) => workspaces.get(owner).store.subscribe(send));
         send();

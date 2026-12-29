@@ -365,6 +365,27 @@ describe("sharing", () => {
     socket.terminate();
   });
 
+  it("tells about a shared scene once, when its email is confirmed", async () => {
+    const { app, oleh, scene, invite, verify } = await withGuest();
+    await invite("oleh@example.com");
+    expect(oleh.store.notifications).toEqual([]);
+    const { socket } = await listen(app, oleh.cookie);
+    await verify("oleh@example.com");
+    const expected = [
+      { type: "shared", owner: "anya@example.com", sceneId: scene.id, read: false },
+    ];
+    await vi.waitFor(() => expect(oleh.store.notifications).toMatchObject(expected));
+    const again = await listen(app, oleh.cookie);
+    await vi.waitFor(() => expect(again.states).toHaveLength(1));
+    expect(again.states[0]?.notifications).toMatchObject(expected);
+
+    const url = "/api/notifications/read";
+    await oleh.app.inject({ method: "POST", url, payload: { sceneId: scene.id } });
+    expect(oleh.store.notifications[0]?.read).toBe(true);
+    socket.terminate();
+    again.socket.terminate();
+  });
+
   it("lets a guest look and nothing else", async () => {
     const { oleh, scene, people, invite, verify } = await withGuest();
     await verify("oleh@example.com");

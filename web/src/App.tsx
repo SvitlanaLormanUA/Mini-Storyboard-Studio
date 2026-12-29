@@ -7,6 +7,7 @@ import { signOut } from "./auth.ts";
 import { Board } from "./components/Board.tsx";
 import { BreakdownFailed, BreakdownRunning } from "./components/BreakdownStatus.tsx";
 import { readResetToken, ResetPassword } from "./components/ResetPassword.tsx";
+import { Notifications } from "./components/Notifications.tsx";
 import { SceneUnavailable } from "./components/SceneUnavailable.tsx";
 import { ShareDialog } from "./components/ShareDialog.tsx";
 import { readVerifyToken, VerifyEmail } from "./components/VerifyEmail.tsx";
@@ -49,12 +50,13 @@ function Workspace({ state, online, onSignOut }: WorkspaceProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
 
-  const { user, scenes, characters, llm, people, shared } = state;
+  const { user, scenes, characters, llm, people, shared, notifications } = state;
   const guest = shared.find((s) => s.scene.id === hash);
   const own = scenes.find((s) => s.id === hash);
   const unavailable = hash !== "" && hash !== NEW && !guest && !own;
   const scene = hash === "" ? scenes.at(-1) : own;
 
+  const openScene = guest?.scene ?? scene;
   const used = usedCharacters(scenes);
 
   const leave = () => {
@@ -75,6 +77,12 @@ function Workspace({ state, online, onSignOut }: WorkspaceProps) {
           <span className="hidden max-w-48 truncate text-muted-foreground lg:inline">
             {user.email}
           </span>
+          <Notifications
+            notifications={notifications}
+            openSceneId={openScene?.id}
+            onOpen={setHash}
+            act={act}
+          />
           <ThemeButton />
           <Button
             type="button"
@@ -101,7 +109,7 @@ function Workspace({ state, online, onSignOut }: WorkspaceProps) {
                   label: `${s.title} (${owner})`,
                 })),
               ]}
-              value={(guest?.scene ?? scene)?.id ?? null}
+              value={openScene?.id ?? null}
               onChange={setHash}
             />
             {(scene || guest || unavailable) && (

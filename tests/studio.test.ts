@@ -126,6 +126,48 @@ describe("generation", () => {
   });
 });
 
+describe("notifications", () => {
+  it("tells once about a whole run, with its counts", async () => {
+    const { studio, store, scene, jobs } = await withBoard();
+    expect(store.notifications).toMatchObject([
+      { type: "breakdown-done", shots: scene.shots.length, sceneId: scene.id, read: false },
+    ]);
+    studio.generateMany(scene.id, "idle");
+    for (let i = 0; i < jobs.length; i++) {
+      expect(store.notifications).toHaveLength(1);
+      if (i === 1) jobs[i]?.fail();
+      else jobs[i]?.done(`img-${i}`);
+      await tick();
+    }
+    const ready = scene.shots.length - 1;
+    expect(store.notifications.slice(1)).toMatchObject([{ type: "frames", ready, failed: 1 }]);
+
+    studio.generateMany(scene.id, "failed");
+    jobs.at(-1)?.done("again");
+    await tick();
+    expect(store.notifications.at(-1)).toMatchObject({ type: "frames", ready: 1, failed: 0 });
+  });
+
+  it("keeps them and what was read after a restart", async () => {
+    const { studio, store, scene } = await withBoard();
+    studio.readNotifications("another scene");
+    expect(store.notifications[0]?.read).toBe(false);
+    studio.readNotifications(scene.id);
+    expect(boot().store.notifications).toMatchObject([{ sceneId: scene.id, read: true }]);
+  });
+
+  it("drops the oldest ones", () => {
+    const { store } = boot();
+    for (let i = 0; i < 60; i++) {
+      store.addNotification({ id: `s${i}`, title: "" }, { type: "breakdown-failed" });
+    }
+    store.commit();
+    const { notifications } = boot().store;
+    expect(notifications).toHaveLength(50);
+    expect(notifications[0]?.sceneId).toBe("s10");
+  });
+});
+
 describe("approval and edits", () => {
   it("approves only ready takes and locks editing", async () => {
     const { studio, scene, jobs, shot } = await withBoard();

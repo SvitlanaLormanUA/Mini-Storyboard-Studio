@@ -7,7 +7,7 @@ import { characters } from "./characters.ts";
 const DAMAGED = [11, 26];
 
 /** The tables of accounts are created by Better Auth, see auth.ts. */
-const TABLES = ["scenes", "characters"]
+const TABLES = ["scenes", "characters", "notifications"]
   .map(
     (table) => `
       CREATE TABLE IF NOT EXISTS ${table} (
@@ -19,6 +19,7 @@ const TABLES = ["scenes", "characters"]
     `
     CREATE TABLE IF NOT EXISTS shares (
       owner_id TEXT NOT NULL, scene_id TEXT NOT NULL, email TEXT NOT NULL,
+      created_at INTEGER NOT NULL, announced INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (owner_id, scene_id, email)
     );`,
   )

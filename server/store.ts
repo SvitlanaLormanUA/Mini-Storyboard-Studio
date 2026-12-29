@@ -1,19 +1,26 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Character, Scene } from "../shared/types.ts";
+import { randomUUID } from "node:crypto";
+import type { Character, Notification, NotificationEvent, Scene } from "../shared/types.ts";
 import { transaction } from "./database.ts";
 
-type Table = "scenes" | "characters";
+type Table = "scenes" | "characters" | "notifications";
 
-const TABLES: Table[] = ["scenes", "characters"];
+const TABLES: Table[] = ["scenes", "characters", "notifications"];
 
-/** Scenes and characters of one user in memory, mirrored to SQLite: one row each, kept as JSON. */
+/** The whole state is sent on every change, so old notifications must not pile up. */
+const MAX_NOTIFICATIONS = 50;
+
+/** Scenes, characters and notifications of one user in memory, mirrored to SQLite: one row each, kept as JSON. */
 export class Store {
   readonly scenes: Scene[];
   readonly characters: Character[];
+  /** The oldest first. */
+  readonly notifications: Notification[];
   /** What the rows contain now, so that a commit writes only the changed ones. */
   private readonly saved: Record<Table, Map<string, string>> = {
     scenes: new Map(),
     characters: new Map(),
+    notifications: new Map(),
   };
   private readonly listeners = new Set<() => void>();
 
@@ -23,11 +30,26 @@ export class Store {
   ) {
     this.scenes = this.load<Scene>("scenes");
     this.characters = this.load<Character>("characters");
+    this.notifications = this.load<Notification>("notifications");
+  }
+
+  /** Saved by the next commit, together with the change it tells about. */
+  addNotification(
+    { id: sceneId, title }: Pick<Scene, "id" | "title">,
+    event: NotificationEvent,
+    createdAt = Date.now(),
+  ): void {
+    this.notifications.push({ id: randomUUID(), createdAt, read: false, sceneId, title, ...event });
+    this.notifications.splice(0, this.notifications.length - MAX_NOTIFICATIONS);
   }
 
   /** Call after mutating the data: saves the changes, then tells the subscribers. */
   commit(): void {
-    const next = { scenes: toRows(this.scenes), characters: toRows(this.characters) };
+    const next = {
+      scenes: toRows(this.scenes),
+      characters: toRows(this.characters),
+      notifications: toRows(this.notifications),
+    };
     transaction(this.db, () => {
       for (const table of TABLES) {
         const before = this.saved[table];

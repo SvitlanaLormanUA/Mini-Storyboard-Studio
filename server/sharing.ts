@@ -11,6 +11,14 @@ interface Owner {
   email: string;
 }
 
+interface Share {
+  owner: Owner;
+  sceneId: string;
+  createdAt: number;
+  /** The user has had a notification about it. */
+  announced: boolean;
+}
+
 interface Deps {
   db: DatabaseSync;
   mailer: () => Mailer;
@@ -59,8 +67,9 @@ export class Sharing {
       );
     }
     db.prepare(
-      "INSERT INTO shares (owner_id, scene_id, email) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-    ).run(owner.id, sceneId, email);
+      `INSERT INTO shares (owner_id, scene_id, email, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
+    ).run(owner.id, sceneId, email, Date.now());
     return this.changed(owner, sceneId, email);
   }
 
@@ -82,10 +91,10 @@ export class Sharing {
   }
 
   /** Other people's scenes that this user may look at. */
-  sharedWith(userId: string): { owner: Owner; sceneId: string }[] {
+  sharedWith(userId: string): Share[] {
     return this.deps.db
       .prepare(
-        `SELECT owner_id, scene_id, owner.email FROM shares
+        `SELECT owner_id, scene_id, owner.email, created_at, announced FROM shares
          JOIN user AS viewer ON viewer.email = shares.email AND viewer.emailVerified = 1
          JOIN user AS owner ON owner.id = owner_id
          WHERE viewer.id = ? ORDER BY shares.rowid`,
@@ -94,7 +103,18 @@ export class Sharing {
       .map((row) => ({
         owner: { id: String(row["owner_id"]), email: String(row["email"]) },
         sceneId: String(row["scene_id"]),
+        createdAt: Number(row["created_at"]),
+        announced: row["announced"] === 1,
       }));
+  }
+
+  /** From now on this user knows about these scenes. */
+  markAnnounced(userId: string): void {
+    this.deps.db
+      .prepare(
+        "UPDATE shares SET announced = 1 WHERE email = (SELECT email FROM user WHERE id = ?)",
+      )
+      .run(userId);
   }
 
   isVerified(userId: string): boolean {

@@ -73,6 +73,24 @@ export interface Scene {
   shots: Shot[];
 }
 
+/** Something that happened while the user may have been looking elsewhere. */
+export type NotificationEvent =
+  | { type: "breakdown-done"; shots: number; warnings: number }
+  | { type: "breakdown-failed" }
+  /** Nothing in the scene is being generated any more; counts of the takes since the last time. */
+  | { type: "frames"; ready: number; failed: number }
+  /** Somebody lets the user look at their scene. */
+  | { type: "shared"; owner: string };
+
+export type Notification = NotificationEvent & {
+  id: string;
+  createdAt: number;
+  read: boolean;
+  sceneId: string;
+  /** Title of the scene, kept because access to it may be taken back. */
+  title: string;
+};
+
 export interface LlmInfo {
   provider: string;
   model: string;
@@ -106,6 +124,8 @@ export interface AppState {
   people: Record<string, string[]>;
   /** Other people's scenes, only to look at. */
   shared: SharedScene[];
+  /** The oldest first. */
+  notifications: Notification[];
 }
 
 export interface SharedScene {

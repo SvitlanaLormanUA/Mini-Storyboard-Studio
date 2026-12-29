@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildImagePrompt } from "../shared/prompt.ts";
 import { checkShot, usedCharacters } from "../shared/rules.ts";
 import { activeTake, readyTakes, shotStatus } from "../shared/status.ts";
-import type { Character, Scene, Shot, ShotPatch, Take } from "../shared/types.ts";
+import type { Character, Notification, Scene, Shot, ShotPatch, Take } from "../shared/types.ts";
 import { breakDownScene } from "./breakdown/run.ts";
 import { UserError } from "./errors.ts";
 import { GenerationError, type Generator } from "./generator.ts";
@@ -22,6 +22,9 @@ interface Deps {
 
 /** Every rule about one user's scenes, shots and takes. Knows nothing about HTTP. */
 export class Studio {
+  /** Takes finished since the last notification, by scene id. */
+  private readonly finished = new Map<string, { ready: number; failed: number }>();
+
   constructor(private readonly deps: Deps) {
     this.resume();
   }
@@ -89,7 +92,7 @@ export class Studio {
   generateTake(sceneId: string, shotId: string): Shot {
     const shot = this.shot(sceneId, shotId);
     if (activeTake(shot)) throw new UserError(409, "Цей шот уже генерується.");
-    this.enqueue(shot);
+    this.enqueue(this.scene(sceneId), shot);
     this.deps.store.commit();
     return shot;
   }
@@ -98,7 +101,7 @@ export class Studio {
   generateMany(sceneId: string, status: "idle" | "failed"): Scene {
     const scene = this.scene(sceneId);
     for (const shot of scene.shots) {
-      if (shotStatus(shot) === status) this.enqueue(shot);
+      if (shotStatus(shot) === status) this.enqueue(scene, shot);
     }
     this.deps.store.commit();
     return scene;
@@ -150,6 +153,15 @@ export class Studio {
     return scene;
   }
 
+  readNotifications(sceneId?: string): Notification[] {
+    const { store } = this.deps;
+    for (const notification of store.notifications) {
+      if (!sceneId || notification.sceneId === sceneId) notification.read = true;
+    }
+    store.commit();
+    return store.notifications;
+  }
+
   private startBreakdown(scene: Scene): void {
     const { store, llm } = this.deps;
     const startedAt = Date.now();
@@ -198,10 +210,23 @@ export class Studio {
           issues: [],
         };
       })
-      .finally(() => store.commit());
+      .finally(() => {
+        const { breakdown, shots } = scene;
+        store.addNotification(
+          scene,
+          breakdown.status === "done"
+            ? {
+                type: "breakdown-done",
+                shots: shots.length,
+                warnings: breakdown.warnings.length,
+              }
+            : { type: "breakdown-failed" },
+        );
+        store.commit();
+      });
   }
 
-  private enqueue(shot: Shot): void {
+  private enqueue(scene: Scene, shot: Shot): void {
     const take: Take = {
       id: randomUUID(),
       status: "queued",
@@ -212,15 +237,15 @@ export class Studio {
       error: null,
     };
     shot.takes.push(take);
-    this.addToQueue(shot, take);
+    this.addToQueue(scene, shot, take);
   }
 
-  private addToQueue(shot: Shot, take: Take): void {
+  private addToQueue(scene: Scene, shot: Shot, take: Take): void {
     const { queue, store } = this.deps;
-    queue.add(store.userId, () => this.runTake(shot, take));
+    queue.add(store.userId, () => this.runTake(scene, shot, take));
   }
 
-  private async runTake(shot: Shot, take: Take): Promise<void> {
+  private async runTake(scene: Scene, shot: Shot, take: Take): Promise<void> {
     const { store, generate } = this.deps;
     take.status = "generating";
     take.startedAt = Date.now();
@@ -238,13 +263,24 @@ export class Studio {
       take.status = "failed";
       take.error = error instanceof GenerationError ? error.message : "Невідома помилка генерації.";
     }
+    this.countFinished(scene, take.status);
     store.commit();
+  }
+
+  /** One notification for the whole run, not one for each of a hundred frames. */
+  private countFinished(scene: Scene, status: "ready" | "failed"): void {
+    const counts = this.finished.get(scene.id) ?? { ready: 0, failed: 0 };
+    counts[status]++;
+    this.finished.set(scene.id, counts);
+    if (scene.shots.some(activeTake)) return;
+    this.finished.delete(scene.id);
+    this.deps.store.addNotification(scene, { type: "frames", ...counts });
   }
 
   /** After a restart: put unfinished takes back in line, unblock a cut-off breakdown. */
   private resume(): void {
     const { store } = this.deps;
-    const unfinished: { shot: Shot; take: Take }[] = [];
+    const unfinished: { scene: Scene; shot: Shot; take: Take }[] = [];
     for (const scene of store.scenes) {
       if (scene.breakdown.status === "running") {
         scene.breakdown = {
@@ -256,7 +292,7 @@ export class Studio {
       }
       for (const shot of scene.shots) {
         const take = activeTake(shot);
-        if (take) unfinished.push({ shot, take });
+        if (take) unfinished.push({ scene, shot, take });
       }
     }
     // Takes that were already running go first.
@@ -266,7 +302,7 @@ export class Studio {
         a.take.createdAt - b.take.createdAt,
     );
     for (const { take } of unfinished) take.status = "queued";
-    for (const { shot, take } of unfinished) this.addToQueue(shot, take);
+    for (const { scene, shot, take } of unfinished) this.addToQueue(scene, shot, take);
   }
 
   private scene(id: string): Scene {

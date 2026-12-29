@@ -27,9 +27,10 @@ npm run format
 - Правила шота: `shared/rules.ts`. Їх використовують і сервер, і форма, тому не дублюй їх.
 - Перевірка відповіді LLM: `server/breakdown/`. `errors` не пускають шоти на дошку (правила завдання, загублена репліка), `warnings` лише показуються Ані (вигадана репліка, загублена подія, збитий порядок).
 - Черга: `server/queue.ts`. Ліміт у 3 генерації спільний для всіх, користувачі отримують місця по черзі.
-- Дані: `server/store.ts` тримає їх у пам'яті й пише в SQLite. Після зміни виклич `store.commit()`. Таблиці сцен і персонажів у `server/database.ts`, таблиці акаунтів створює Better Auth.
+- Дані: `server/store.ts` тримає їх у пам'яті й пише в SQLite. Після зміни виклич `store.commit()`. Таблиці сцен, персонажів, сповіщень і доступів у `server/database.ts`, таблиці акаунтів створює Better Auth.
 - Акаунти й сеанси веде Better Auth: `server/auth.ts` лише його налаштовує, в інтерфейсі `web/src/auth.ts`. Дані користувача бери лише через `workspaces.get(userId)`, де `userId` із сеансу, а не із запиту.
 - Доступ до чужих сцен: `server/sharing.ts`. Він лише для перегляду й лише для підтвердженої пошти. Чужі сцени приходять у `state.shared`, дії працюють тільки з власною студією. `Board` з `owner` це режим перегляду.
+- Сповіщення: `store.addNotification()` перед `store.commit()`, новий вид додай у `NotificationEvent` (`shared/types.ts`), текст для нього в `web/src/components/Notifications.tsx`.
 - Нова дія API: спершу `shared/api.ts` (тип і адреса), потім обробник у `server/app.ts`, в інтерфейсі `call("назва", …)`. Відповідь `{ data }` або `{ error: { message } }`. Виняток: `/api/auth/*` відповідає у форматі Better Auth.
 - Очікувана помилка: `throw new UserError(status, "текст для Ані")`. Помилки Better Auth перекладає `web/src/auth.ts`.
 - Стан користувача приходить з сервера цілком через WebSocket `/api/events`. Не тримай його копію в компонентах.
