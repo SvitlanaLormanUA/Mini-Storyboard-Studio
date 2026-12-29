@@ -66,23 +66,7 @@ export function SceneForm({
               <Button type="button" variant="outline" onClick={() => setText(SAMPLE_SCENE)}>
                 Вставити приклад
               </Button>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground"
-                    aria-label="Звідки цей приклад"
-                  >
-                    <CircleHelp />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="text-sm" collisionPadding={16}>
-                  Це сцена з тестового завдання: розмова Maya і Claire в ресторані на даху. Вона
-                  збережена в застосунку, LLM її не вигадує. Після вставки текст можна змінити.
-                </PopoverContent>
-              </Popover>
+              <SampleHelp />
             </div>
           )}
         </div>
@@ -117,5 +101,43 @@ export function SceneForm({
         <CharacterList characters={characters} used={used} act={act} />
       </aside>
     </main>
+  );
+}
+
+/** Opens on hover; a tap or a key press works too, since a phone has no hover. */
+function SampleHelp() {
+  const [open, setOpen] = useState(false);
+  const isMouse = (event: { pointerType?: string }) => event.pointerType === "mouse";
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground"
+          aria-label="Звідки цей приклад"
+          onPointerEnter={(e) => isMouse(e) && setOpen(true)}
+          onPointerLeave={(e) => isMouse(e) && setOpen(false)}
+          onClick={(e) => {
+            // The hover has already opened it, so a mouse click must not close it.
+            if (isMouse(e.nativeEvent as PointerEvent)) e.preventDefault();
+          }}
+        >
+          <CircleHelp />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        className="text-sm"
+        collisionPadding={16}
+        // Passing the mouse over the icon must not take the focus from the scene text.
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+      >
+        Це сцена з тестового завдання: розмова Maya і Claire в ресторані на даху. Вона збережена в
+        застосунку, LLM її не вигадує. Після вставки текст можна змінити.
+      </PopoverContent>
+    </Popover>
   );
 }
