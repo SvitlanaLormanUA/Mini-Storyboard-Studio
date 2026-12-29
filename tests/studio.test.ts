@@ -12,7 +12,7 @@ import type { Shot } from "../shared/types.ts";
 
 let file: string;
 beforeEach(() => {
-  file = join(mkdtempSync(join(tmpdir(), "studio-")), "state.json");
+  file = join(mkdtempSync(join(tmpdir(), "studio-")), "studio.db");
 });
 
 /** A generator whose jobs finish when the test says so. */
@@ -145,6 +145,23 @@ describe("approval and edits", () => {
 });
 
 describe("restart", () => {
+  it("keeps the order of scenes and a changed character list", () => {
+    const { studio } = boot();
+    const first = studio.createScene("First");
+    const second = studio.createScene("Second");
+    studio.addCharacter({ name: "Nurse", look: "45", outfit: "scrubs" });
+    // An update of an old scene must not move it to the end.
+    first.title = "Renamed";
+    studio.addCharacter({ name: "Doctor", look: "50", outfit: "coat" });
+
+    const { store } = boot();
+    expect(store.scenes.map((s) => [s.id, s.title])).toEqual([
+      [first.id, "Renamed"],
+      [second.id, "Second"],
+    ]);
+    expect(store.characters.map((c) => c.id)).toEqual(["maya", "claire", "nurse", "doctor"]);
+  });
+
   it("restores the board and resumes unfinished takes", async () => {
     const first = await withBoard();
     first.studio.generateMany(first.scene.id, "idle");
@@ -166,11 +183,12 @@ describe("restart", () => {
   });
 
   it("keeps a copy of a damaged data file", () => {
-    writeFileSync(file, '{"scenes": [');
+    const damaged = "not a database ".repeat(100);
+    writeFileSync(file, damaged);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(new Store(file).scenes).toEqual([]);
     const backup = String(log.mock.calls[0]?.[0]).match(/як (\S+)\. /)?.[1] ?? "";
-    expect(readFileSync(backup, "utf8")).toBe('{"scenes": [');
+    expect(readFileSync(backup, "utf8")).toBe(damaged);
     log.mockRestore();
   });
 });

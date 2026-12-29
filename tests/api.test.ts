@@ -9,7 +9,7 @@ import { Studio } from "../server/studio.ts";
 import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
 
 function boot() {
-  const store = new Store(join(mkdtempSync(join(tmpdir(), "api-")), "state.json"));
+  const store = new Store(join(mkdtempSync(join(tmpdir(), "api-")), "studio.db"));
   const generate = async () => ({ imageUrl: "https://example.com/a.jpg" });
   const studio = new Studio({ store, llm: createDemoLlm(0), generate });
   const llmInfo = () => ({ provider: "demo", model: "demo", ready: true, demo: true });

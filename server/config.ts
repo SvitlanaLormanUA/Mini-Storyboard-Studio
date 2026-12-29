@@ -5,7 +5,7 @@ import type { LlmInfo } from "../shared/types.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 export const ENV_FILE = join(ROOT, ".env");
-export const DATA_FILE = join(ROOT, "data", "state.json");
+export const DATA_FILE = join(ROOT, "data", "studio.db");
 
 /** All three speak the OpenAI chat-completions protocol, so one client is enough. */
 const PROVIDERS = {
