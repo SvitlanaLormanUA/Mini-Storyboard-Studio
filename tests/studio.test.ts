@@ -1,0 +1,176 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GenerationError, type GeneratedImage } from "../server/generator.ts";
+import { createDemoLlm } from "../server/llm/demo.ts";
+import { Store } from "../server/store.ts";
+import { Studio } from "../server/studio.ts";
+import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
+import { queuePositions, shotStatus } from "../shared/status.ts";
+import type { Shot } from "../shared/types.ts";
+
+let file: string;
+beforeEach(() => {
+  file = join(mkdtempSync(join(tmpdir(), "studio-")), "state.json");
+});
+
+/** A generator whose jobs finish when the test says so. */
+function manualGenerator() {
+  const jobs: { prompt: string; done: (url: string) => void; fail: () => void }[] = [];
+  const generate = (prompt: string) =>
+    new Promise<GeneratedImage>((resolve, reject) => {
+      jobs.push({
+        prompt,
+        done: (imageUrl) => resolve({ imageUrl }),
+        fail: () => reject(new GenerationError("Сервіс перевантажений.")),
+      });
+    });
+  return { generate, jobs };
+}
+
+function boot() {
+  const store = new Store(file);
+  const gen = manualGenerator();
+  const studio = new Studio({
+    store,
+    llm: createDemoLlm(0),
+    generate: gen.generate,
+  });
+  return { store, studio, jobs: gen.jobs };
+}
+
+async function withBoard() {
+  const app = boot();
+  const scene = app.studio.createScene(SAMPLE_SCENE);
+  await vi.waitFor(() => expect(scene.breakdown.status).toBe("done"));
+  const count = (status: string) => scene.shots.filter((s) => shotStatus(s) === status).length;
+  return { ...app, scene, count, shot: (i: number) => scene.shots[i] as Shot };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("generation", () => {
+  it("runs 3 at a time and a failure doesn't touch the others", async () => {
+    const { studio, scene, jobs, count } = await withBoard();
+    studio.generateMany(scene.id, "idle");
+    expect(count("generating")).toBe(3);
+    expect(count("queued")).toBe(scene.shots.length - 3);
+
+    jobs[1]?.fail();
+    await tick();
+    expect(count("failed")).toBe(1);
+    expect(count("generating")).toBe(3);
+
+    let peak = 0;
+    for (let i = 0; i < jobs.length; i++) {
+      peak = Math.max(peak, count("generating"));
+      jobs[i]?.done(`img-${i}`);
+      await tick();
+    }
+    expect(peak).toBe(3);
+    expect(count("ready")).toBe(scene.shots.length - 1);
+  });
+
+  it("numbers the queue in order", async () => {
+    const { studio, scene, store, shot } = await withBoard();
+    studio.generateMany(scene.id, "idle");
+    const positions = queuePositions(store.scenes);
+    expect(positions.get(shot(3).takes[0]?.id ?? "")).toBe(1);
+    expect(positions.get(shot(13).takes[0]?.id ?? "")).toBe(11);
+  });
+
+  it("adds takes, keeps old ones and doesn't switch the picture", async () => {
+    const { studio, scene, jobs, shot } = await withBoard();
+    for (const url of ["a", "b"]) {
+      studio.generateTake(scene.id, shot(0).id);
+      jobs.at(-1)?.done(url);
+      await tick();
+    }
+    expect(shot(0).takes.map((t) => t.imageUrl)).toEqual(["a", "b"]);
+    expect(shot(0).selectedTakeId).toBe(shot(0).takes[0]?.id);
+  });
+
+  it("refuses a second run while the first is active", async () => {
+    const { studio, scene, shot } = await withBoard();
+    studio.generateTake(scene.id, shot(0).id);
+    expect(() => studio.generateTake(scene.id, shot(0).id)).toThrow("уже генерується");
+  });
+
+  it("uses edits made while the shot was waiting", async () => {
+    const { studio, scene, jobs, shot } = await withBoard();
+    studio.generateMany(scene.id, "idle");
+    const { duration, outfits, line } = shot(3);
+    studio.editShot(scene.id, shot(3).id, { duration, outfits, line, action: "Claire stands up" });
+    jobs[0]?.done("x");
+    await tick();
+    expect(jobs[3]?.prompt).toContain("Claire stands up");
+  });
+
+  it("puts Maya's changed clothes into the prompt", async () => {
+    const { studio, scene, jobs, shot } = await withBoard();
+    studio.generateTake(scene.id, shot(12).id);
+    expect(jobs[0]?.prompt).toContain(
+      "long dark wavy hair, brown eyes, wearing red silk slip dress, wrapped in",
+    );
+    expect(jobs[0]?.prompt).toContain("no jacket");
+  });
+});
+
+describe("approval and edits", () => {
+  it("approves only ready takes and locks editing", async () => {
+    const { studio, scene, jobs, shot } = await withBoard();
+    const target = shot(0);
+    studio.generateTake(scene.id, target.id);
+    const takeId = target.takes[0]?.id ?? "";
+    expect(() => studio.approveTake(scene.id, target.id, takeId)).toThrow("ще не готовий");
+    jobs[0]?.done("a");
+    await tick();
+    studio.generateTake(scene.id, target.id);
+    expect(() => studio.approveTake(scene.id, target.id, takeId)).toThrow("Дочекайтесь");
+    jobs.at(-1)?.fail();
+    await tick();
+    studio.approveTake(scene.id, target.id, takeId);
+    expect(shotStatus(target)).toBe("approved");
+    expect(() => studio.editShot(scene.id, target.id, { ...target })).toThrow("Зніміть апрув");
+  });
+
+  it("applies the same rules to manual edits", async () => {
+    const { studio, scene, shot } = await withBoard();
+    const { action, outfits, line } = shot(5);
+    expect(() =>
+      studio.editShot(scene.id, shot(5).id, { duration: 2, action, outfits, line }),
+    ).toThrow("Репліка не вміщується");
+  });
+});
+
+describe("restart", () => {
+  it("restores the board and resumes unfinished takes", async () => {
+    const first = await withBoard();
+    first.studio.generateMany(first.scene.id, "idle");
+    first.jobs[0]?.done("kept");
+    await tick();
+
+    const second = boot();
+    const shots = second.store.scenes[0]?.shots ?? [];
+    expect(shots[0]?.takes[0]?.imageUrl).toBe("kept");
+    expect(shots.filter((s) => shotStatus(s) === "generating")).toHaveLength(3);
+    // The interrupted ones run first, not the ones that were still waiting.
+    expect(shots.slice(1, 4).map(shotStatus)).toEqual(["generating", "generating", "generating"]);
+  });
+
+  it("doesn't leave a cut-off breakdown spinning forever", async () => {
+    boot().studio.createScene(SAMPLE_SCENE);
+    const { store } = boot();
+    expect(store.scenes[0]?.breakdown.status).toBe("failed");
+  });
+
+  it("keeps a copy of a damaged data file", () => {
+    writeFileSync(file, '{"scenes": [');
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(new Store(file).scenes).toEqual([]);
+    const backup = String(log.mock.calls[0]?.[0]).match(/як (\S+)\. /)?.[1] ?? "";
+    expect(readFileSync(backup, "utf8")).toBe('{"scenes": [');
+    log.mockRestore();
+  });
+});
