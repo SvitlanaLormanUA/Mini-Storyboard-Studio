@@ -7,6 +7,7 @@ import { createDemoLlm } from "../server/llm/demo.ts";
 import { Store } from "../server/store.ts";
 import { Studio } from "../server/studio.ts";
 import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
+import type { AppState } from "../shared/types.ts";
 
 function boot() {
   const store = new Store(join(mkdtempSync(join(tmpdir(), "api-")), "studio.db"));
@@ -71,6 +72,29 @@ describe("API", () => {
     expect((await remove("maya")).statusCode).toBe(409);
     expect((await remove("night-nurse")).statusCode).toBe(200);
     expect(store.characters.map((c) => c.id)).toEqual(["maya", "claire"]);
+  });
+
+  it("pushes the state on connect and after a change", async () => {
+    const { app } = boot();
+    await app.ready();
+    const states: AppState[] = [];
+    const socket = await app.injectWS(
+      "/api/events",
+      {},
+      { onInit: (ws) => ws.on("message", (data) => states.push(JSON.parse(String(data)))) },
+    );
+    await vi.waitFor(() => expect(states).toHaveLength(1));
+    const payload = { name: "Nurse", look: "45", outfit: "scrubs" };
+    await app.inject({ method: "POST", url: "/api/characters", payload });
+    await vi.waitFor(() => expect(states.at(-1)?.characters).toHaveLength(3));
+    socket.terminate();
+  });
+
+  it("doesn't show the state to another site", async () => {
+    const { app } = boot();
+    await app.ready();
+    const headers = { host: "localhost:5173", origin: "https://evil.example" };
+    await expect(app.injectWS("/api/events", { headers })).rejects.toThrow("403");
   });
 
   it.each([

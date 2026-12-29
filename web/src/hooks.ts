@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { HEARTBEAT_MS, type AppState } from "../../shared/types.ts";
+import { HEARTBEAT_MS, PING, type AppState } from "../../shared/types.ts";
 
 /** Live copy of the server state. The server is the only source of truth. */
 export function useAppState() {
@@ -7,37 +7,38 @@ export function useAppState() {
   const [online, setOnline] = useState(true);
 
   useEffect(() => {
-    let source: EventSource;
+    let socket: WebSocket;
     let timer: ReturnType<typeof setTimeout>;
-    // EventSource alone is not enough: it gives up for good on an HTTP error, and the
-    // Vite proxy keeps the stream open after the backend dies, so the board would
-    // silently freeze. Hence the manual reconnect and the silence timeout.
-    const reconnect = () => {
+    const drop = () => {
       clearTimeout(timer);
-      source.close();
+      // A late "close" of this socket must not break the next one.
+      socket.onclose = null;
+      socket.close();
+    };
+    // The browser may not notice a dead connection for minutes, and the board would
+    // silently freeze. Hence the silence timeout.
+    const reconnect = () => {
+      drop();
       setOnline(false);
       timer = setTimeout(connect, 1000);
     };
-    const alive = () => {
-      clearTimeout(timer);
-      timer = setTimeout(reconnect, HEARTBEAT_MS * 2.5);
-    };
     const connect = () => {
-      source = new EventSource("/api/events");
-      source.onmessage = (event) => {
+      const alive = () => {
+        clearTimeout(timer);
+        timer = setTimeout(reconnect, HEARTBEAT_MS * 2.5);
+      };
+      socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/events`);
+      socket.onmessage = (event) => {
         alive();
+        if (event.data === PING) return;
         setState(JSON.parse(event.data));
         setOnline(true);
       };
-      source.addEventListener("ping", alive);
-      source.onerror = reconnect;
+      socket.onclose = reconnect;
       alive();
     };
     connect();
-    return () => {
-      clearTimeout(timer);
-      source.close();
-    };
+    return drop;
   }, []);
 
   return { state, online };

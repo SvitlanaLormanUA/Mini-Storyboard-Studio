@@ -1,8 +1,9 @@
+import websocket from "@fastify/websocket";
 import Fastify, { type FastifyReply } from "fastify";
 import { z, ZodError } from "zod";
 import { ROUTES, type Action, type Api } from "../shared/api.ts";
 import type { AppState, LlmInfo } from "../shared/types.ts";
-import { HEARTBEAT_MS } from "../shared/types.ts";
+import { HEARTBEAT_MS, PING } from "../shared/types.ts";
 import { UserError } from "./errors.ts";
 import type { Store } from "./store.ts";
 import type { Studio } from "./studio.ts";
@@ -97,27 +98,39 @@ export function createApp({ studio, store, llmInfo }: Deps) {
   });
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, "Такої адреси в API немає."));
 
-  /** Live state: the full snapshot on connect and after every change. */
-  app.get("/api/events", (request, reply) => {
-    reply.hijack();
-    const { raw } = reply;
-    raw.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    });
-    const send = () => {
-      const { characters, scenes } = store;
-      const state: AppState = { llm: llmInfo(), characters, scenes };
-      raw.write(`data: ${JSON.stringify(state)}\n\n`);
-    };
-    send();
-    const unsubscribe = store.subscribe(send);
-    const heartbeat = setInterval(() => raw.write("event: ping\ndata: {}\n\n"), HEARTBEAT_MS);
-    request.raw.on("close", () => {
-      clearInterval(heartbeat);
-      unsubscribe();
-    });
+  /**
+   * Live state: the full snapshot on connect and after every change. A WebSocket and not
+   * SSE, because a browser allows only 6 HTTP connections per site: with SSE six open
+   * tabs took them all and every action hung.
+   */
+  app.register(websocket);
+  app.register(async (scope) => {
+    scope.get(
+      "/api/events",
+      {
+        websocket: true,
+        // Browsers let any site open a WebSocket to localhost, so check who is asking.
+        preValidation: async ({ headers }, reply) => {
+          if (headers.origin && URL.parse(headers.origin)?.host !== headers.host) {
+            return fail(reply, 403, "Доступ з іншого сайту заборонено.");
+          }
+        },
+      },
+      (socket) => {
+        const send = () => {
+          const { characters, scenes } = store;
+          const state: AppState = { llm: llmInfo(), characters, scenes };
+          socket.send(JSON.stringify(state));
+        };
+        send();
+        const unsubscribe = store.subscribe(send);
+        const heartbeat = setInterval(() => socket.send(PING), HEARTBEAT_MS);
+        socket.on("close", () => {
+          clearInterval(heartbeat);
+          unsubscribe();
+        });
+      },
+    );
   });
 
   const handlers = createHandlers(studio);

@@ -82,6 +82,8 @@ export interface LlmInfo {
 
 /** How often the server proves that the event stream is alive. */
 export const HEARTBEAT_MS = 3000;
+/** Sent instead of a state when nothing has changed. */
+export const PING = "ping";
 
 /** Everything the UI needs; pushed as a whole on every change. */
 export interface AppState {
