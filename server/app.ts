@@ -1,0 +1,138 @@
+import Fastify, { type FastifyReply } from "fastify";
+import { z, ZodError } from "zod";
+import { ROUTES, type Action, type Api } from "../shared/api.ts";
+import type { AppState, LlmInfo } from "../shared/types.ts";
+import { HEARTBEAT_MS } from "../shared/types.ts";
+import { UserError } from "./errors.ts";
+import type { Store } from "./store.ts";
+import type { Studio } from "./studio.ts";
+
+const text = z.string().trim().min(1).max(20_000);
+const takeBody = z.object({ takeId: z.string() });
+const noBody = z.object({});
+const shortText = z.string().trim().min(1).max(200);
+
+type Handlers = {
+  [A in Action]: {
+    body: z.ZodType<Api[A]["body"]>;
+    run: (params: Api[A]["params"], body: Api[A]["body"]) => Api[A]["data"];
+  };
+};
+
+/** Shape of the body and the studio method for every action in the contract. */
+function createHandlers(studio: Studio): Handlers {
+  return {
+    addCharacter: {
+      body: z.object({ name: shortText.max(40), look: shortText, outfit: shortText }),
+      run: (_, body) => studio.addCharacter(body),
+    },
+    removeCharacter: {
+      body: noBody,
+      run: ({ characterId }) => studio.removeCharacter(characterId),
+    },
+    createScene: {
+      body: z.object({ text }),
+      run: (_, body) => studio.createScene(body.text),
+    },
+    retryBreakdown: {
+      body: z.object({ text: text.optional() }),
+      run: ({ sceneId }, body) => studio.retryBreakdown(sceneId, body.text),
+    },
+    generateMany: {
+      body: z.object({ status: z.enum(["idle", "failed"]) }),
+      run: ({ sceneId }, { status }) => studio.generateMany(sceneId, status),
+    },
+    editShot: {
+      body: z.object({
+        duration: z.number(),
+        action: z.string().trim().min(1),
+        outfits: z.record(z.string(), z.string().trim().min(1)),
+        line: z
+          .object({ speaker: z.string().trim().min(1).max(40), text: z.string().trim() })
+          .nullable(),
+      }),
+      run: ({ sceneId, shotId }, patch) => studio.editShot(sceneId, shotId, patch),
+    },
+    generateTake: {
+      body: noBody,
+      run: ({ sceneId, shotId }) => studio.generateTake(sceneId, shotId),
+    },
+    selectTake: {
+      body: takeBody,
+      run: ({ sceneId, shotId }, { takeId }) => studio.selectTake(sceneId, shotId, takeId),
+    },
+    approveTake: {
+      body: takeBody,
+      run: ({ sceneId, shotId }, { takeId }) => studio.approveTake(sceneId, shotId, takeId),
+    },
+    removeApproval: {
+      body: noBody,
+      run: ({ sceneId, shotId }) => studio.removeApproval(sceneId, shotId),
+    },
+  };
+}
+
+interface Deps {
+  studio: Studio;
+  store: Store;
+  llmInfo: () => LlmInfo;
+}
+
+export function createApp({ studio, store, llmInfo }: Deps) {
+  const app = Fastify();
+
+  const fail = (reply: FastifyReply, status: number, message: string) =>
+    reply.status(status).send({ error: { message } });
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof UserError) return fail(reply, error.status, error.message);
+    if (error instanceof ZodError) {
+      return fail(reply, 400, "Заповніть усі поля і спробуйте ще раз.");
+    }
+    // Fastify's own refusals: broken JSON, a body that is too large.
+    const status = (error as { statusCode?: number }).statusCode ?? 500;
+    if (status < 500) return fail(reply, status, "Сервер не зрозумів запит.");
+    console.error(error);
+    return fail(reply, 500, "Щось зламалось на сервері.");
+  });
+  app.setNotFoundHandler((_request, reply) => fail(reply, 404, "Такої адреси в API немає."));
+
+  /** Live state: the full snapshot on connect and after every change. */
+  app.get("/api/events", (request, reply) => {
+    reply.hijack();
+    const { raw } = reply;
+    raw.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    });
+    const send = () => {
+      const { characters, scenes } = store;
+      const state: AppState = { llm: llmInfo(), characters, scenes };
+      raw.write(`data: ${JSON.stringify(state)}\n\n`);
+    };
+    send();
+    const unsubscribe = store.subscribe(send);
+    const heartbeat = setInterval(() => raw.write("event: ping\ndata: {}\n\n"), HEARTBEAT_MS);
+    request.raw.on("close", () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  });
+
+  const handlers = createHandlers(studio);
+  const register = <A extends Action>(action: A) => {
+    const { method, path } = ROUTES[action];
+    const { body, run } = handlers[action];
+    app.route({
+      method,
+      url: path,
+      handler: (request) => ({
+        data: run(request.params as Api[A]["params"], body.parse(request.body ?? {})),
+      }),
+    });
+  };
+  for (const action of Object.keys(ROUTES) as Action[]) register(action);
+
+  return app;
+}
