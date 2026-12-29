@@ -2,6 +2,7 @@ import { z } from "zod";
 import { checkShot } from "../../shared/rules.ts";
 import { FRAMINGS, type Character, type Issue, type ShotDraft } from "../../shared/types.ts";
 import { checkDialogue } from "./dialogue.ts";
+import { checkParts, parseParts } from "./events.ts";
 
 const shotSchema = z.object({
   n: z.number().int(),
@@ -12,6 +13,7 @@ const shotSchema = z.object({
   outfits: z.record(z.string(), z.string()).default({}),
   action: z.string().trim().min(1),
   line: z.object({ speaker: z.string(), text: z.string() }).nullable().default(null),
+  parts: z.array(z.number()).default([]),
 });
 
 export interface Validation {
@@ -44,6 +46,7 @@ export function validateAnswer(
 
   const shots: ShotDraft[] = [];
   const errors: Issue[] = [];
+  const shown: { n: number; parts: number[] }[] = [];
   list.forEach((item, index) => {
     // Position, not the claimed n: n itself may be missing or wrong.
     const shot = index + 1;
@@ -75,13 +78,17 @@ export function validateAnswer(
         hint: `line.speaker "${speaker}" does not exist. Allowed ids: ${characters.map((c) => c.id).join(", ")}.`,
       });
     }
-    shots.push(result.data);
+    // The part numbers are only for the check below: the board has no use for them.
+    const { parts, ...draft } = result.data;
+    shown.push({ n: shot, parts });
+    shots.push(draft);
   });
 
-  // Comparing dialogue only makes sense when no shot was dropped above.
+  // Comparing with the scene only makes sense when no shot was dropped above.
   if (shots.length < list.length) return { shots, errors, warnings: [] };
   const { missing, invented } = checkDialogue(sceneText, shots, characters);
-  return { shots, errors: [...errors, ...missing], warnings: invented };
+  const misplaced = checkParts(parseParts(sceneText, characters), shown);
+  return { shots, errors: [...errors, ...missing], warnings: [...misplaced, ...invented] };
 }
 
 function fail(message: string, hint: string): Validation {

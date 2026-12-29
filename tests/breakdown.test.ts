@@ -54,6 +54,12 @@ describe("breakDownScene", () => {
     if (!result.ok) expect(result.issues).toHaveLength(DEMO_SHOTS.length);
   });
 
+  it("asks for a dropped event and takes the repaired answer", async () => {
+    const { llm, calls } = scripted(JSON.stringify({ shots: DEMO_SHOTS.slice(0, -1) }), good);
+    expect(await run(llm)).toMatchObject({ ok: true, repairs: 1, warnings: [] });
+    expect(calls[1]?.at(-1)?.content).toContain("She takes Claire's hand");
+  });
+
   it("never shows a scene with lost lines, even after all repairs", async () => {
     expect(await run(scripted(cutOff).llm)).toMatchObject({ ok: false });
   });

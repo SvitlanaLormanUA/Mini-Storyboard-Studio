@@ -92,7 +92,7 @@ export function Board({ scene, scenes, characters, warnings, act }: Props) {
           <Notice>
             <details>
               <summary className="cursor-pointer font-semibold">
-                Звірте репліки зі сценарієм:{" "}
+                Звірте шоти зі сценарієм:{" "}
                 {plural(warnings.length, "зауваження", "зауваження", "зауважень")}
               </summary>
               <IssueList issues={warnings} />

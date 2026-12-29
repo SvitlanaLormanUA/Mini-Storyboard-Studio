@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { firstMessages } from "../server/breakdown/prompt.ts";
 import { validateAnswer } from "../server/breakdown/validate.ts";
+import { parseParts } from "../server/breakdown/events.ts";
 import { characters } from "../server/characters.ts";
 import { DEMO_SHOTS } from "../server/llm/demo.ts";
 import { countWords, maxWords } from "../shared/rules.ts";
@@ -8,7 +10,7 @@ import type { ShotDraft } from "../shared/types.ts";
 
 const check = (shots: unknown) =>
   validateAnswer(JSON.stringify({ shots }), SAMPLE_SCENE, characters);
-const withShot = (n: number, patch: Partial<Record<keyof ShotDraft, unknown>>) =>
+const withShot = (n: number, patch: Partial<Record<keyof ShotDraft | "parts", unknown>>) =>
   DEMO_SHOTS.map((shot) => (shot.n === n ? { ...shot, ...patch } : shot));
 
 describe("words", () => {
@@ -79,10 +81,45 @@ describe("validateAnswer", () => {
     expect(errors).toHaveLength(3);
   });
 
+  it("asks about an event without dialogue that no shot shows", () => {
+    const { errors, warnings } = check(DEMO_SHOTS.slice(0, -1));
+    expect(errors).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toContain("She takes Claire's hand");
+    expect(warnings[0]?.hint).toContain("part [9]");
+  });
+
+  it("asks about shots that swap events", () => {
+    const [waiter, ...others] = [DEMO_SHOTS[9]!, ...DEMO_SHOTS.filter((s) => s.n !== 10)];
+    const moved = [...others.slice(0, 3), waiter, ...others.slice(3)];
+    const { errors, warnings } = check(moved.map((s, i) => ({ ...s, n: i + 1 })));
+    expect(errors).toEqual([]);
+    expect(warnings[0]).toMatchObject({ shot: 5, hint: expect.stringContaining("part [3]") });
+  });
+
+  it("keeps part numbers off the board", () => {
+    expect(check(DEMO_SHOTS).shots[0]).not.toHaveProperty("parts");
+  });
+
   it("warns about invented dialogue", () => {
     const line = { speaker: "maya", text: "I hate you." };
     const { errors, warnings } = check(withShot(1, { line }));
     expect(errors).toEqual([]);
     expect(warnings.some((w) => w.shot === 1)).toBe(true);
+  });
+});
+
+describe("parseParts", () => {
+  it("separates action from headings and known speakers", () => {
+    const scene =
+      "INT. HALL — DAY\n\nMaya runs in.\n\nMAYA (quietly): Hi.\nAnyone here?\n\nShe sits.\nNURSE: No.";
+    const actions = parseParts(scene, characters).map((part) => part.action);
+    expect(actions).toEqual(["Maya runs in.", "", "She sits. NURSE: No."]);
+  });
+
+  it("numbers the scene in place for the LLM", () => {
+    const prompt = firstMessages(SAMPLE_SCENE, characters)[1]?.content;
+    expect(prompt).toContain("EVENING\n\n[1] MAYA (28");
+    expect(prompt).toContain("[9] Maya doesn't answer.");
   });
 });

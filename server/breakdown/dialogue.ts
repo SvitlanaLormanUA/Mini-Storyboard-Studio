@@ -1,16 +1,22 @@
 import type { Character, Issue, ShotDraft } from "../../shared/types.ts";
 
+/** The known character and the words of a row like "NAME: text" or "NAME (quietly): text". */
+export function findSpeaker(row: string, characters: Character[]) {
+  const match = row.match(/^\s*([^:()]+?)\s*(?:\([^)]*\))?\s*:\s*(.*)$/);
+  const name = match?.[1]?.toLowerCase();
+  const speaker = characters.find((c) => c.name.toLowerCase() === name);
+  return speaker && { speaker, text: match?.[2] ?? "" };
+}
+
 /** Lines written as "NAME: text", continued until an empty line. */
 export function parseDialogue(sceneText: string, characters: Character[]) {
   const lines: { speaker: Character; text: string }[] = [];
   let current: (typeof lines)[number] | null = null;
 
   for (const row of sceneText.split(/\r?\n/)) {
-    const match = row.match(/^\s*([^:()]+?)\s*(?:\([^)]*\))?\s*:\s*(.*)$/);
-    const name = match?.[1]?.toLowerCase();
-    const speaker = characters.find((c) => c.name.toLowerCase() === name);
-    if (match && speaker) {
-      current = { speaker, text: match[2] ?? "" };
+    const found = findSpeaker(row, characters);
+    if (found) {
+      current = found;
       lines.push(current);
     } else if (!row.trim()) {
       current = null;

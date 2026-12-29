@@ -10,7 +10,12 @@ import type { Llm } from "./client.ts";
 export function createDemoLlm(delayMs = 2500): Llm {
   return {
     async complete(messages) {
-      const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+      // The prompt marks parts of the scene as [1], [2]: ignore the marks.
+      const squash = (text: string) =>
+        text
+          .replace(/\[\d+\]/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
       if (!messages.some((m) => squash(m.content).includes(squash(SAMPLE_SCENE)))) {
         throw new UserError(
           503,
@@ -145,11 +150,15 @@ const rows: Row[] = [
   },
 ];
 
-export const DEMO_SHOTS: ShotDraft[] = rows.map((row, i) => ({
+/** Which parts of the sample scene each shot shows. */
+const PARTS = [[1], [1], [2], [3], [3], [3], [3], [3], [4], [5], [6], [7], [7, 8], [9]];
+
+export const DEMO_SHOTS = rows.map((row, i): ShotDraft & { parts: number[] } => ({
   outfits: {},
   line: null,
   ...row,
   n: i + 1,
+  parts: PARTS[i] ?? [],
 }));
 
 /** Two typical mistakes: a line that is too long and an extra listed as a character. */
