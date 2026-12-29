@@ -2,24 +2,66 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import type { InjectOptions } from "fastify";
 import { createApp } from "../server/app.ts";
+import { Auth } from "../server/auth.ts";
+import { openDatabase } from "../server/database.ts";
 import { createDemoLlm } from "../server/llm/demo.ts";
-import { Store } from "../server/store.ts";
-import { Studio } from "../server/studio.ts";
+import { Workspaces } from "../server/workspaces.ts";
+import { ROUTES } from "../shared/api.ts";
 import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
-import type { AppState } from "../shared/types.ts";
+import { SIGNED_OUT, type AppState } from "../shared/types.ts";
 
-function boot() {
-  const store = new Store(join(mkdtempSync(join(tmpdir(), "api-")), "studio.db"));
+const PASSWORD = "correct horse";
+
+async function start() {
+  const db = openDatabase(join(mkdtempSync(join(tmpdir(), "api-")), "studio.db"));
   const generate = async () => ({ imageUrl: "https://example.com/a.jpg" });
-  const studio = new Studio({ store, llm: createDemoLlm(0), generate });
+  const auth = new Auth(db);
+  const workspaces = new Workspaces({ db, llm: createDemoLlm(0), generate });
   const llmInfo = () => ({ provider: "demo", model: "demo", ready: true, demo: true });
-  return { store, app: createApp({ studio, store, llmInfo }) };
+  const app = createApp({ auth, workspaces, llmInfo });
+  await app.ready();
+
+  /** Signs up and returns requests made with that user's cookie. */
+  const signUp = async (email: string) => {
+    const payload = { email, password: PASSWORD };
+    const response = await app.inject({ method: "POST", url: "/api/users", payload });
+    const cookie = String(response.headers["set-cookie"]).split(";")[0]!;
+    const { store } = workspaces.get(auth.session(cookie.split("=")[1])!.user.id);
+    const inject = (options: InjectOptions) =>
+      app.inject({ ...options, headers: { cookie, ...options.headers } });
+    return { store, cookie, app: { inject } };
+  };
+  return { app, signUp };
+}
+
+async function boot() {
+  const { app, signUp } = await start();
+  const user = await signUp("anya@example.com");
+  return { ...user, server: app };
+}
+
+/** Collects what the event stream sends. */
+async function listen(app: ReturnType<typeof createApp>, cookie: string) {
+  const states: AppState[] = [];
+  const codes: number[] = [];
+  const socket = await app.injectWS(
+    "/api/events",
+    { headers: { cookie } },
+    {
+      onInit: (ws) => {
+        ws.on("message", (data) => states.push(JSON.parse(String(data))));
+        ws.on("close", (code) => codes.push(code));
+      },
+    },
+  );
+  return { states, codes, socket };
 }
 
 describe("API", () => {
   it("answers every action with the changed entity in `data`", async () => {
-    const { app, store } = boot();
+    const { app, store } = await boot();
     const created = await app.inject({
       method: "POST",
       url: "/api/scenes",
@@ -46,7 +88,7 @@ describe("API", () => {
   });
 
   it("lets Anya give a line to someone outside the character list", async () => {
-    const { app, store } = boot();
+    const { app, store } = await boot();
     await app.inject({ method: "POST", url: "/api/scenes", payload: { text: SAMPLE_SCENE } });
     const scene = store.scenes[0]!;
     await vi.waitFor(() => expect(scene.breakdown.status).toBe("done"));
@@ -59,7 +101,7 @@ describe("API", () => {
   });
 
   it("adds a character for good and removes only an unused one", async () => {
-    const { app, store } = boot();
+    const { app, store } = await boot();
     const nurse = { name: "Night Nurse", look: "45, grey bun", outfit: "blue scrubs" };
     const add = () => app.inject({ method: "POST", url: "/api/characters", payload: nurse });
     expect((await add()).json().data).toEqual({ id: "night-nurse", ...nurse });
@@ -75,26 +117,22 @@ describe("API", () => {
   });
 
   it("pushes the state on connect and after a change", async () => {
-    const { app } = boot();
-    await app.ready();
-    const states: AppState[] = [];
-    const socket = await app.injectWS(
-      "/api/events",
-      {},
-      { onInit: (ws) => ws.on("message", (data) => states.push(JSON.parse(String(data)))) },
-    );
+    const { app, server, cookie } = await boot();
+    const { states, socket } = await listen(server, cookie);
     await vi.waitFor(() => expect(states).toHaveLength(1));
+    expect(states[0]?.user).toEqual({ email: "anya@example.com" });
     const payload = { name: "Nurse", look: "45", outfit: "scrubs" };
     await app.inject({ method: "POST", url: "/api/characters", payload });
     await vi.waitFor(() => expect(states.at(-1)?.characters).toHaveLength(3));
     socket.terminate();
   });
 
-  it("doesn't show the state to another site", async () => {
-    const { app } = boot();
-    await app.ready();
-    const headers = { host: "localhost:5173", origin: "https://evil.example" };
-    await expect(app.injectWS("/api/events", { headers })).rejects.toThrow("403");
+  it("refuses requests and streams from another site", async () => {
+    const { app, server, cookie } = await boot();
+    const headers = { cookie, host: "localhost:5173", origin: "https://evil.example" };
+    await expect(server.injectWS("/api/events", { headers })).rejects.toThrow("403");
+    const response = await app.inject({ method: "DELETE", url: "/api/session", headers });
+    expect(response.statusCode).toBe(403);
   });
 
   it.each([
@@ -103,7 +141,9 @@ describe("API", () => {
     ["broken JSON", "/api/scenes", "{", 400],
     ["an unknown address", "/api/nope", "{}", 404],
   ])("reports %s in the same `error` shape", async (_, url, payload, status) => {
-    const response = await boot().app.inject({
+    const response = await (
+      await boot()
+    ).app.inject({
       method: "POST",
       url,
       payload,
@@ -111,5 +151,102 @@ describe("API", () => {
     });
     expect(response.statusCode).toBe(status);
     expect(response.json()).toEqual({ error: { message: expect.any(String) } });
+  });
+});
+
+describe("accounts", () => {
+  it("needs a session for every studio action and for the stream", async () => {
+    const { app } = await start();
+    for (const [action, { method, path }] of Object.entries(ROUTES)) {
+      if (action === "register" || action === "login") continue;
+      const response = await app.inject({ method, url: path, payload: {} });
+      expect([action, response.statusCode]).toEqual([action, 401]);
+    }
+    const { codes, states } = await listen(app, "session=made-up");
+    await vi.waitFor(() => expect(codes).toEqual([SIGNED_OUT]));
+    expect(states).toEqual([]);
+  });
+
+  it("never shows or changes another user's scenes", async () => {
+    const { app, signUp } = await start();
+    const anya = await signUp("anya@example.com");
+    const oleh = await signUp("oleh@example.com");
+    const { states, socket } = await listen(app, oleh.cookie);
+    await anya.app.inject({ method: "POST", url: "/api/scenes", payload: { text: SAMPLE_SCENE } });
+    const scene = anya.store.scenes[0]!;
+    await vi.waitFor(() => expect(scene.breakdown.status).toBe("done"));
+
+    const url = `/api/scenes/${scene.id}`;
+    const attempts: InjectOptions[] = [
+      { method: "POST", url: `${url}/generate`, payload: { status: "idle" } },
+      { method: "POST", url: `${url}/breakdown`, payload: {} },
+      { method: "POST", url: `${url}/shots/${scene.shots[0]!.id}/takes`, payload: {} },
+    ];
+    for (const attempt of attempts) {
+      expect((await oleh.app.inject(attempt)).statusCode).toBe(404);
+    }
+    expect(scene.shots.every((shot) => shot.takes.length === 0)).toBe(true);
+    expect(states.every((state) => state.scenes.length === 0)).toBe(true);
+    socket.terminate();
+  });
+
+  it("lets a user have a character with the same name as someone else's", async () => {
+    const { signUp } = await start();
+    for (const email of ["anya@example.com", "oleh@example.com"]) {
+      const { app, store } = await signUp(email);
+      const payload = { name: "Nurse", look: "45", outfit: "scrubs" };
+      const response = await app.inject({ method: "POST", url: "/api/characters", payload });
+      expect(response.statusCode).toBe(200);
+      expect(store.characters.map((c) => c.id)).toEqual(["maya", "claire", "nurse"]);
+    }
+  });
+
+  it("signs out every tab of the session and forgets its cookie", async () => {
+    const { app, server, cookie } = await boot();
+    const tabs = [await listen(server, cookie), await listen(server, cookie)];
+    expect((await app.inject({ method: "DELETE", url: "/api/session" })).statusCode).toBe(200);
+    for (const { codes } of tabs) await vi.waitFor(() => expect(codes).toEqual([SIGNED_OUT]));
+    const payload = { text: SAMPLE_SCENE };
+    const after = await app.inject({ method: "POST", url: "/api/scenes", payload });
+    expect(after.statusCode).toBe(401);
+  });
+
+  it("signs in with the right password only, whatever the case of the email", async () => {
+    const { app, signUp } = await start();
+    const { cookie } = await signUp("anya@example.com");
+    const login = (email: string, password: string) =>
+      app.inject({ method: "POST", url: "/api/session", payload: { email, password } });
+    const wrong = await login("anya@example.com", "wrong password");
+    const unknown = await login("nobody@example.com", PASSWORD);
+    expect([wrong.statusCode, unknown.statusCode]).toEqual([401, 401]);
+    expect(wrong.json()).toEqual(unknown.json());
+
+    const right = await login(" Anya@Example.com ", PASSWORD);
+    expect(right.statusCode).toBe(200);
+    expect(right.headers["set-cookie"]).toMatch(/HttpOnly; SameSite=Lax/);
+    expect(right.headers["set-cookie"]).not.toContain(cookie);
+  });
+
+  it("refuses a taken email, a bad one and a short password", async () => {
+    const { app, signUp } = await start();
+    await signUp("anya@example.com");
+    const register = async (email: string, password: string) =>
+      (await app.inject({ method: "POST", url: "/api/users", payload: { email, password } }))
+        .statusCode;
+    expect(await register("ANYA@example.com", PASSWORD)).toBe(409);
+    expect(await register("anya", PASSWORD)).toBe(400);
+    expect(await register("oleh@example.com", "short")).toBe(400);
+  });
+
+  it("stops password guessing", async () => {
+    const { app, signUp } = await start();
+    await signUp("anya@example.com");
+    const guess = () => {
+      const payload = { email: "anya@example.com", password: "guess" };
+      return app.inject({ method: "POST", url: "/api/session", payload });
+    };
+    const codes = (await Promise.all(Array.from({ length: 12 }, guess))).map((r) => r.statusCode);
+    expect(codes.filter((code) => code === 401)).toHaveLength(10);
+    expect(codes.filter((code) => code === 429)).toHaveLength(2);
   });
 });

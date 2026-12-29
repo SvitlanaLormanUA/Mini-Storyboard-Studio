@@ -85,8 +85,18 @@ export const HEARTBEAT_MS = 3000;
 /** Sent instead of a state when nothing has changed. */
 export const PING = "ping";
 
+/** Close code of the event stream when the session is missing or over. */
+export const SIGNED_OUT = 4401;
+
+export const MIN_PASSWORD = 8;
+
+export interface User {
+  email: string;
+}
+
 /** Everything the UI needs; pushed as a whole on every change. */
 export interface AppState {
+  user: User;
   llm: LlmInfo;
   characters: Character[];
   scenes: Scene[];

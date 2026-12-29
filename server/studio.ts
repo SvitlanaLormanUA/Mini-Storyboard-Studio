@@ -7,7 +7,7 @@ import { breakDownScene } from "./breakdown/run.ts";
 import { UserError } from "./errors.ts";
 import { GenerationError, type Generator } from "./generator.ts";
 import type { Llm } from "./llm/client.ts";
-import { Queue } from "./queue.ts";
+import type { Queue } from "./queue.ts";
 import type { Store } from "./store.ts";
 
 export const MAX_PARALLEL = 3;
@@ -16,14 +16,12 @@ interface Deps {
   store: Store;
   llm: Llm;
   generate: Generator;
+  /** Common to all users: the limit is on the service, not on a person. */
+  queue: Queue;
 }
 
-/** Every rule about scenes, shots and takes. Knows nothing about HTTP. */
+/** Every rule about one user's scenes, shots and takes. Knows nothing about HTTP. */
 export class Studio {
-  private readonly queue = new Queue<{ shot: Shot; take: Take }>(MAX_PARALLEL, (job) =>
-    this.runTake(job.shot, job.take),
-  );
-
   constructor(private readonly deps: Deps) {
     this.resume();
   }
@@ -205,7 +203,12 @@ export class Studio {
       error: null,
     };
     shot.takes.push(take);
-    this.queue.add({ shot, take });
+    this.addToQueue(shot, take);
+  }
+
+  private addToQueue(shot: Shot, take: Take): void {
+    const { queue, store } = this.deps;
+    queue.add(store.userId, () => this.runTake(shot, take));
   }
 
   private async runTake(shot: Shot, take: Take): Promise<void> {
@@ -254,7 +257,7 @@ export class Studio {
         a.take.createdAt - b.take.createdAt,
     );
     for (const { take } of unfinished) take.status = "queued";
-    for (const job of unfinished) this.queue.add(job);
+    for (const { shot, take } of unfinished) this.addToQueue(shot, take);
   }
 
   private scene(id: string): Scene {

@@ -3,9 +3,13 @@ import type { Character, Scene, Shot, ShotPatch } from "./types.ts";
 type SceneRef = { sceneId: string };
 type ShotRef = SceneRef & { shotId: string };
 type Empty = Record<string, never>;
+type Credentials = { email: string; password: string };
 
 /** Every action of the API: what it takes and which entity it returns. */
 export interface Api {
+  register: { params: Empty; body: Credentials; data: null };
+  login: { params: Empty; body: Credentials; data: null };
+  logout: { params: Empty; body: Empty; data: null };
   addCharacter: { params: Empty; body: Omit<Character, "id">; data: Character };
   removeCharacter: { params: { characterId: string }; body: Empty; data: Character };
   createScene: { params: Empty; body: { text: string }; data: Scene };
@@ -19,6 +23,8 @@ export interface Api {
 }
 
 export type Action = keyof Api;
+/** Everything else needs a signed-in user. */
+export type AccountAction = "register" | "login" | "logout";
 
 interface Route {
   method: "POST" | "PATCH" | "PUT" | "DELETE";
@@ -29,6 +35,9 @@ const SHOT = "/api/scenes/:sceneId/shots/:shotId";
 
 /** The one list of addresses: the server registers it, the client calls it. */
 export const ROUTES: Record<Action, Route> = {
+  register: { method: "POST", path: "/api/users" },
+  login: { method: "POST", path: "/api/session" },
+  logout: { method: "DELETE", path: "/api/session" },
   addCharacter: { method: "POST", path: "/api/characters" },
   removeCharacter: { method: "DELETE", path: "/api/characters/:characterId" },
   createScene: { method: "POST", path: "/api/scenes" },

@@ -1,10 +1,12 @@
+import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { usedCharacters } from "../../shared/rules.ts";
-import type { Scene } from "../../shared/types.ts";
+import type { AppState, Scene } from "../../shared/types.ts";
 import { call } from "./api.ts";
 import { Board } from "./components/Board.tsx";
 import { BreakdownFailed, BreakdownRunning } from "./components/BreakdownStatus.tsx";
 import { SceneForm } from "./components/SceneForm.tsx";
+import { SignIn } from "./components/SignIn.tsx";
 import { ThemeButton } from "./components/ThemeButton.tsx";
 import { Combobox } from "./ui/Combobox.tsx";
 import { useAct, useAppState, useHash } from "./hooks.ts";
@@ -13,11 +15,8 @@ import { Button } from "./ui/shadcn/button.tsx";
 const NEW = "new";
 
 export function App() {
-  const { state, online } = useAppState();
-  const [hash, setHash] = useHash();
-  const { act, error, clearError } = useAct();
-  const [editingId, setEditingId] = useState<string | null>(null);
-
+  const { state, online, signedOut, onSignIn } = useAppState();
+  if (signedOut) return <SignIn onSignIn={onSignIn} />;
   if (!state) {
     return (
       <p className="px-6 py-20 text-center" role="status">
@@ -25,8 +24,15 @@ export function App() {
       </p>
     );
   }
+  return <Workspace state={state} online={online} />;
+}
 
-  const { scenes, characters, llm } = state;
+function Workspace({ state, online }: { state: AppState; online: boolean }) {
+  const [hash, setHash] = useHash();
+  const { act, error, clearError } = useAct();
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const { user, scenes, characters, llm } = state;
   const scene = hash === NEW ? undefined : (scenes.find((s) => s.id === hash) ?? scenes.at(-1));
 
   const used = usedCharacters(scenes);
@@ -40,7 +46,22 @@ export function App() {
     <>
       <header className="flex bg-background min-h-14 flex-wrap items-center justify-between gap-x-2 gap-y-2 px-4 py-2 md:px-7">
         <span className="font-semibold">Mini Storyboard Studio</span>
-        <ThemeButton />
+        <div className="flex min-w-0 items-center gap-2 md:order-last">
+          <span className="hidden max-w-48 truncate text-muted-foreground lg:inline">
+            {user.email}
+          </span>
+          <ThemeButton />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={`Вийти з акаунта ${user.email}`}
+            title={`Вийти (${user.email})`}
+            onClick={() => act(() => call("logout", {}, {}))}
+          >
+            <LogOut />
+          </Button>
+        </div>
         {scenes.length > 0 && (
           <nav className="flex min-w-0 gap-2 md:ml-auto" aria-label="Сцени">
             <Combobox

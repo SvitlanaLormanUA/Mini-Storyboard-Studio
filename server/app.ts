@@ -1,26 +1,30 @@
 import websocket from "@fastify/websocket";
-import Fastify, { type FastifyReply } from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
-import { ROUTES, type Action, type Api } from "../shared/api.ts";
+import { ROUTES, type AccountAction, type Action, type Api } from "../shared/api.ts";
 import type { AppState, LlmInfo } from "../shared/types.ts";
-import { HEARTBEAT_MS, PING } from "../shared/types.ts";
+import { HEARTBEAT_MS, PING, SIGNED_OUT } from "../shared/types.ts";
+import { SESSION_MS, type Auth, type Session } from "./auth.ts";
 import { UserError } from "./errors.ts";
-import type { Store } from "./store.ts";
 import type { Studio } from "./studio.ts";
+import type { Workspaces } from "./workspaces.ts";
 
 const text = z.string().trim().min(1).max(20_000);
 const takeBody = z.object({ takeId: z.string() });
 const noBody = z.object({});
 const shortText = z.string().trim().min(1).max(200);
+const credentials = z.object({ email: z.string().max(254), password: z.string().max(200) });
+
+type StudioAction = Exclude<Action, AccountAction>;
 
 type Handlers = {
-  [A in Action]: {
+  [A in StudioAction]: {
     body: z.ZodType<Api[A]["body"]>;
     run: (params: Api[A]["params"], body: Api[A]["body"]) => Api[A]["data"];
   };
 };
 
-/** Shape of the body and the studio method for every action in the contract. */
+/** Shape of the body and the studio method for every action of a signed-in user. */
 function createHandlers(studio: Studio): Handlers {
   return {
     addCharacter: {
@@ -74,13 +78,27 @@ function createHandlers(studio: Studio): Handlers {
 }
 
 interface Deps {
-  studio: Studio;
-  store: Store;
+  auth: Auth;
+  workspaces: Workspaces;
   llmInfo: () => LlmInfo;
 }
 
-export function createApp({ studio, store, llmInfo }: Deps) {
+const tokenOf = (request: FastifyRequest) =>
+  request.headers.cookie?.match(/(?:^|;\s*)session=([\w-]+)/)?.[1];
+
+function setCookie(request: FastifyRequest, reply: FastifyReply, token: string, maxAge: number) {
+  // HttpOnly: scripts on the page can't read it. Lax: other sites can't act with it.
+  const secure = request.headers.origin?.startsWith("https:") ? "; Secure" : "";
+  void reply.header(
+    "Set-Cookie",
+    `session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`,
+  );
+}
+
+export function createApp({ auth, workspaces, llmInfo }: Deps) {
   const app = Fastify();
+  /** Open event streams by session, to end them all when the user signs out. */
+  const streams = new Map<string, Set<{ close: (code: number) => void }>>();
 
   const fail = (reply: FastifyReply, status: number, message: string) =>
     reply.status(status).send({ error: { message } });
@@ -98,54 +116,94 @@ export function createApp({ studio, store, llmInfo }: Deps) {
   });
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, "Такої адреси в API немає."));
 
+  // Browsers let any site send requests to localhost, so check who is asking.
+  app.addHook("onRequest", async ({ headers }, reply) => {
+    if (headers.origin && URL.parse(headers.origin)?.host !== headers.host) {
+      return fail(reply, 403, "Доступ з іншого сайту заборонено.");
+    }
+  });
+
   /**
-   * Live state: the full snapshot on connect and after every change. A WebSocket and not
-   * SSE, because a browser allows only 6 HTTP connections per site: with SSE six open
+   * Live state of one user: the full snapshot on connect and after every change. A WebSocket
+   * and not SSE, because a browser allows only 6 HTTP connections per site: with SSE six open
    * tabs took them all and every action hung.
    */
   app.register(websocket);
   app.register(async (scope) => {
-    scope.get(
-      "/api/events",
-      {
-        websocket: true,
-        // Browsers let any site open a WebSocket to localhost, so check who is asking.
-        preValidation: async ({ headers }, reply) => {
-          if (headers.origin && URL.parse(headers.origin)?.host !== headers.host) {
-            return fail(reply, 403, "Доступ з іншого сайту заборонено.");
-          }
-        },
-      },
-      (socket) => {
-        const send = () => {
-          const { characters, scenes } = store;
-          const state: AppState = { llm: llmInfo(), characters, scenes };
-          socket.send(JSON.stringify(state));
-        };
-        send();
-        const unsubscribe = store.subscribe(send);
-        const heartbeat = setInterval(() => socket.send(PING), HEARTBEAT_MS);
-        socket.on("close", () => {
-          clearInterval(heartbeat);
-          unsubscribe();
-        });
-      },
-    );
+    scope.get("/api/events", { websocket: true }, (socket, request) => {
+      const session = auth.session(tokenOf(request));
+      // Closed after opening: a refused connection looks like a dead server to a browser.
+      if (!session) return socket.close(SIGNED_OUT);
+
+      const { store } = workspaces.get(session.user.id);
+      const send = () => {
+        const { characters, scenes } = store;
+        const user = { email: session.user.email };
+        const state: AppState = { user, llm: llmInfo(), characters, scenes };
+        socket.send(JSON.stringify(state));
+      };
+      send();
+      const unsubscribe = store.subscribe(send);
+      const heartbeat = setInterval(() => {
+        if (session.expiresAt <= Date.now()) socket.close(SIGNED_OUT);
+        else socket.send(PING);
+      }, HEARTBEAT_MS);
+      const tabs = streams.get(session.key) ?? new Set();
+      streams.set(session.key, tabs.add(socket));
+      socket.on("close", () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+        tabs.delete(socket);
+        if (tabs.size === 0) streams.delete(session.key);
+      });
+    });
   });
 
-  const handlers = createHandlers(studio);
-  const register = <A extends Action>(action: A) => {
+  const requireSession = (request: FastifyRequest): Session => {
+    const session = auth.session(tokenOf(request));
+    if (!session) throw new UserError(401, "Сеанс завершено. Увійдіть ще раз.");
+    return session;
+  };
+
+  for (const action of ["register", "login"] as const) {
     const { method, path } = ROUTES[action];
-    const { body, run } = handlers[action];
     app.route({
       method,
       url: path,
-      handler: (request) => ({
-        data: run(request.params as Api[A]["params"], body.parse(request.body ?? {})),
-      }),
+      handler: async (request, reply) => {
+        const token = await auth[action](credentials.parse(request.body ?? {}));
+        setCookie(request, reply, token, SESSION_MS / 1000);
+        return { data: null };
+      },
+    });
+  }
+  app.route({
+    method: ROUTES.logout.method,
+    url: ROUTES.logout.path,
+    handler: (request, reply) => {
+      const session = requireSession(request);
+      auth.logout(session);
+      for (const tab of streams.get(session.key) ?? []) tab.close(SIGNED_OUT);
+      setCookie(request, reply, "", 0);
+      return reply.send({ data: null });
+    },
+  });
+
+  const register = <A extends StudioAction>(action: A) => {
+    const { method, path } = ROUTES[action];
+    app.route({
+      method,
+      url: path,
+      handler: (request) => {
+        const { studio } = workspaces.get(requireSession(request).user.id);
+        const { body, run } = createHandlers(studio)[action];
+        return { data: run(request.params as Api[A]["params"], body.parse(request.body ?? {})) };
+      },
     });
   };
-  for (const action of Object.keys(ROUTES) as Action[]) register(action);
+  const isStudioAction = (action: string): action is StudioAction =>
+    !["register", "login", "logout"].includes(action);
+  for (const action of Object.keys(ROUTES)) if (isStudioAction(action)) register(action);
 
   return app;
 }

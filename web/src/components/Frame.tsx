@@ -85,7 +85,7 @@ function Waiting({ take, position, short }: WaitingProps) {
     </>
   ) : (
     <>
-      <strong>{position}-й у черзі</strong>
+      <strong>{position}-й у вашій черзі</strong>
       <span>Запуститься сам</span>
     </>
   );

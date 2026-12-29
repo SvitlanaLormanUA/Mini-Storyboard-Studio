@@ -1,11 +1,12 @@
 import { watchFile } from "node:fs";
 import { createApp } from "./app.ts";
+import { Auth } from "./auth.ts";
 import { DATA_FILE, ENV_FILE, readConfig } from "./config.ts";
+import { openDatabase } from "./database.ts";
 import { createFakeGenerator } from "./generator.ts";
 import { createLlmClient, type Llm } from "./llm/client.ts";
 import { createDemoLlm } from "./llm/demo.ts";
-import { Store } from "./store.ts";
-import { Studio } from "./studio.ts";
+import { Workspaces } from "./workspaces.ts";
 
 function setUpLlm() {
   const { llm, llmInfo, port } = readConfig();
@@ -18,20 +19,20 @@ function setUpLlm() {
 }
 
 let current = setUpLlm();
-const store = new Store(DATA_FILE);
-const studio = new Studio({
-  store,
+const db = openDatabase(DATA_FILE);
+const workspaces = new Workspaces({
+  db,
   llm: { complete: (messages) => current.client.complete(messages) },
   generate: createFakeGenerator(),
 });
-const app = createApp({ studio, store, llmInfo: () => current.info });
+const app = createApp({ auth: new Auth(db), workspaces, llmInfo: () => current.info });
 
 // `tsx watch` ignores dotfiles even with --include, so pick up a new key here.
 // Everything except PORT applies at once, without interrupting generation.
 watchFile(ENV_FILE, { interval: 1000 }, () => {
   try {
     current = setUpLlm();
-    store.notify();
+    workspaces.notifyAll();
   } catch (error) {
     console.error("Не вдалося перечитати .env, працюємо з попередніми налаштуваннями.", error);
   }

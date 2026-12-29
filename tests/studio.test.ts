@@ -2,10 +2,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { addUser, openDatabase } from "../server/database.ts";
 import { GenerationError, type GeneratedImage } from "../server/generator.ts";
 import { createDemoLlm } from "../server/llm/demo.ts";
+import { Queue } from "../server/queue.ts";
 import { Store } from "../server/store.ts";
-import { Studio } from "../server/studio.ts";
+import { MAX_PARALLEL, Studio } from "../server/studio.ts";
 import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
 import { queuePositions, shotStatus } from "../shared/status.ts";
 import type { Shot } from "../shared/types.ts";
@@ -30,12 +32,16 @@ function manualGenerator() {
 }
 
 function boot() {
-  const store = new Store(file);
+  const db = openDatabase(file);
+  // After a "restart" the user is already there.
+  addUser(db, { id: "anya", email: "anya@example.com", password: "" });
+  const store = new Store(db, "anya");
   const gen = manualGenerator();
   const studio = new Studio({
     store,
     llm: createDemoLlm(0),
     generate: gen.generate,
+    queue: new Queue(MAX_PARALLEL),
   });
   return { store, studio, jobs: gen.jobs };
 }
@@ -186,7 +192,7 @@ describe("restart", () => {
     const damaged = "not a database ".repeat(100);
     writeFileSync(file, damaged);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(new Store(file).scenes).toEqual([]);
+    expect(boot().store.scenes).toEqual([]);
     const backup = String(log.mock.calls[0]?.[0]).match(/як (\S+)\. /)?.[1] ?? "";
     expect(readFileSync(backup, "utf8")).toBe(damaged);
     log.mockRestore();

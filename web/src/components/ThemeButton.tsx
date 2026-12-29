@@ -18,7 +18,6 @@ export function ThemeButton() {
       type="button"
       variant="outline"
       size="icon"
-      className="md:order-last"
       aria-label={label}
       title={label}
       onClick={toggle}
