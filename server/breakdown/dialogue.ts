@@ -30,22 +30,24 @@ const normalize = (text: string) =>
 
 /**
  * Catches the quiet failure: an LLM asked to fit a long line tends to shorten it.
- * Not one of the brief's rules, so it is a warning and never blocks the board.
+ * A missing line blocks the board: a scene can't be edited without it. An invented one
+ * is only worth a warning, since Anya sees it on the card and can remove it.
  */
 export function checkDialogue(
   sceneText: string,
   shots: ShotDraft[],
   characters: Character[],
-): Issue[] {
+): { missing: Issue[]; invented: Issue[] } {
   const script = parseDialogue(sceneText, characters);
-  if (script.length === 0) return [];
-  const issues: Issue[] = [];
+  const missing: Issue[] = [];
+  const invented: Issue[] = [];
+  if (script.length === 0) return { missing, invented };
 
   for (const { speaker, text } of script) {
     const spoken = shots.flatMap((s) => (s.line?.speaker === speaker.id ? [s.line.text] : []));
     if (!normalize(spoken.join(" ")).includes(normalize(text))) {
       const start = text.split(/\s+/).slice(0, 5).join(" ");
-      issues.push({
+      missing.push({
         shot: null,
         message: `Репліка ${speaker.name} «${start}…» передана не повністю або не дослівно.`,
         hint: `${speaker.name}'s line must be kept word for word across consecutive shots: "${text}"`,
@@ -58,12 +60,12 @@ export function checkDialogue(
     const { speaker, text } = shot.line;
     const original = script.filter((l) => l.speaker.id === speaker).map((l) => l.text);
     if (!original.some((source) => normalize(source).includes(normalize(text)))) {
-      issues.push({
+      invented.push({
         shot: shot.n,
         message: "Такої репліки немає у сцені.",
         hint: `line "${text}" is not in the scene. Use only ${speaker}'s original words.`,
       });
     }
   }
-  return issues;
+  return { missing, invented };
 }

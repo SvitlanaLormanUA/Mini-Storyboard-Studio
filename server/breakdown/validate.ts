@@ -16,7 +16,7 @@ const shotSchema = z.object({
 
 export interface Validation {
   shots: ShotDraft[];
-  /** Broken rules from the brief: such an answer never reaches the board. */
+  /** Broken rules from the brief or lost dialogue: such an answer never reaches the board. */
   errors: Issue[];
   /** Worth another try, but Anya can decide for herself. */
   warnings: Issue[];
@@ -79,8 +79,9 @@ export function validateAnswer(
   });
 
   // Comparing dialogue only makes sense when no shot was dropped above.
-  const warnings = shots.length === list.length ? checkDialogue(sceneText, shots, characters) : [];
-  return { shots, errors, warnings };
+  if (shots.length < list.length) return { shots, errors, warnings: [] };
+  const { missing, invented } = checkDialogue(sceneText, shots, characters);
+  return { shots, errors: [...errors, ...missing], warnings: invented };
 }
 
 function fail(message: string, hint: string): Validation {

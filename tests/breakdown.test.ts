@@ -7,9 +7,12 @@ import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
 
 const good = JSON.stringify({ shots: DEMO_SHOTS });
 const bad = JSON.stringify({ shots: DEMO_SHOTS.map((s) => ({ ...s, duration: 9 })) });
-const shortened = JSON.stringify({
-  shots: DEMO_SHOTS.map((s) => (s.n === 7 ? { ...s, line: null } : s)),
+const invented = JSON.stringify({
+  shots: DEMO_SHOTS.map((s) =>
+    s.n === 1 ? { ...s, line: { speaker: "maya", text: "I hate you." } } : s,
+  ),
 });
+const cutOff = JSON.stringify({ shots: DEMO_SHOTS.slice(0, 2) });
 
 function scripted(...answers: (string | Error)[]) {
   const calls: Message[][] = [];
@@ -51,15 +54,19 @@ describe("breakDownScene", () => {
     if (!result.ok) expect(result.issues).toHaveLength(DEMO_SHOTS.length);
   });
 
+  it("never shows a scene with lost lines, even after all repairs", async () => {
+    expect(await run(scripted(cutOff).llm)).toMatchObject({ ok: false });
+  });
+
   it("keeps a valid answer with warnings if repairs make it worse", async () => {
-    const { llm } = scripted(shortened, bad);
+    const { llm } = scripted(invented, bad);
     const result = await run(llm);
     expect(result).toMatchObject({ ok: true, repairs: 0 });
     if (result.ok) expect(result.warnings).toHaveLength(1);
   });
 
   it("keeps a valid answer with warnings if the LLM then goes down", async () => {
-    expect(await run(scripted(shortened, new Error("429")).llm)).toMatchObject({ ok: true });
+    expect(await run(scripted(invented, new Error("429")).llm)).toMatchObject({ ok: true });
   });
 
   it("passes an LLM outage on instead of repeating it", async () => {

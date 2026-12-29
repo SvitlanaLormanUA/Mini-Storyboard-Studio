@@ -48,7 +48,7 @@ describe("validateAnswer", () => {
     ["a duration over 6s", 2, { duration: 7 }, "duration is 7"],
     [
       "an unknown speaker",
-      4,
+      1,
       { line: { speaker: "nurse", text: "Hi." } },
       'line.speaker "nurse" does not exist',
     ],
@@ -68,15 +68,21 @@ describe("validateAnswer", () => {
     expect(errors[0]?.hint).toContain("46 words but 6s fits at most 15");
   });
 
-  it("warns when dialogue was silently shortened", () => {
-    const { errors, warnings } = check(withShot(7, { line: null }));
-    expect(errors).toEqual([]);
-    expect(warnings[0]?.message).toContain("Claire");
+  it("rejects an answer that lost a line", () => {
+    const { errors } = check(withShot(7, { line: null }));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toContain("Claire");
+  });
+
+  it("rejects a scene cut off in the middle", () => {
+    const { errors } = check(DEMO_SHOTS.slice(0, 2));
+    expect(errors).toHaveLength(3);
   });
 
   it("warns about invented dialogue", () => {
     const line = { speaker: "maya", text: "I hate you." };
-    const { warnings } = check(withShot(1, { line }));
+    const { errors, warnings } = check(withShot(1, { line }));
+    expect(errors).toEqual([]);
     expect(warnings.some((w) => w.shot === 1)).toBe(true);
   });
 });
