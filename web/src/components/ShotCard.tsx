@@ -28,7 +28,6 @@ interface Props {
   /** Ids of the takes Anya has already looked at; shared by the whole board. */
   seen: Set<string>;
   editing: boolean;
-  readOnly: boolean;
   onEditing: (on: boolean) => void;
   act: Act;
 }
@@ -40,7 +39,6 @@ export function ShotCard({
   positions,
   seen,
   editing,
-  readOnly,
   onEditing,
   act,
 }: Props) {
@@ -100,14 +98,9 @@ export function ShotCard({
             active={active}
             failed={failed}
             position={active ? positions.get(active.id) : undefined}
-            readOnly={readOnly}
             onOpen={compare}
           />
-          <ShotText
-            shot={shot}
-            characters={characters}
-            onEdit={readOnly ? undefined : () => onEditing(true)}
-          />
+          <ShotText shot={shot} characters={characters} onEdit={() => onEditing(true)} />
         </div>
       )}
 
@@ -116,7 +109,7 @@ export function ShotCard({
         takes={takes}
         active={active}
         isNew={(take) => !seen.has(take.id) && take.id !== shot.selectedTakeId}
-        onSelect={readOnly ? compare : select}
+        onSelect={select}
       >
         {takes.length === 0 && "Тут з'являться дублі"}
         {failed && takes.length > 0 && (
@@ -130,44 +123,42 @@ export function ShotCard({
           "Обраний дубль зроблено до правок шота"}
       </TakeStrip>
 
-      {!readOnly && (
-        <footer className="grid grid-cols-2 gap-2 *:h-auto *:min-h-9 *:py-1.5 *:whitespace-normal">
+      <footer className="grid grid-cols-2 gap-2 *:h-auto *:min-h-9 *:py-1.5 *:whitespace-normal">
+        <Button
+          type="button"
+          variant={failed && takes.length === 0 ? "default" : "outline"}
+          disabled={active !== undefined}
+          onClick={() => act(() => call("generateTake", ref, {}))}
+        >
+          {takes.length > 0 ? "Згенерувати ще раз" : failed ? "Спробувати ще раз" : "Згенерувати"}
+        </Button>
+        {isApproved ? (
           <Button
             type="button"
-            variant={failed && takes.length === 0 ? "default" : "outline"}
-            disabled={active !== undefined}
-            onClick={() => act(() => call("generateTake", ref, {}))}
+            variant="outline"
+            onClick={() => act(() => call("removeApproval", ref, {}))}
           >
-            {takes.length > 0 ? "Згенерувати ще раз" : failed ? "Спробувати ще раз" : "Згенерувати"}
+            Зняти апрув
           </Button>
-          {isApproved ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => act(() => call("removeApproval", ref, {}))}
-            >
-              Зняти апрув
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="success"
-              disabled={!selected || active !== undefined}
-              title={selected && active ? "Дочекайтесь нового дубля" : undefined}
-              onClick={() => selected && approve(selected.id)}
-            >
-              {shot.approvedTakeId ? "Апрувнути цей" : "Апрув"}
-            </Button>
-          )}
-        </footer>
-      )}
+        ) : (
+          <Button
+            type="button"
+            variant="success"
+            disabled={!selected || active !== undefined}
+            title={selected && active ? "Дочекайтесь нового дубля" : undefined}
+            onClick={() => selected && approve(selected.id)}
+          >
+            {shot.approvedTakeId ? "Апрувнути цей" : "Апрув"}
+          </Button>
+        )}
+      </footer>
 
       {comparing && (
         <TakesDialog
           shot={shot}
           takes={takes}
           prompt={prompt}
-          onApprove={readOnly ? undefined : approve}
+          onApprove={approve}
           onClose={() => setComparing(false)}
         />
       )}

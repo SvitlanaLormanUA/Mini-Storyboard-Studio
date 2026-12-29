@@ -4,7 +4,7 @@ type SceneRef = { sceneId: string };
 type ShotRef = SceneRef & { shotId: string };
 type Empty = Record<string, never>;
 
-/** Every action of a signed-in user (accounts are under /api/auth): what it takes and which entity it returns. */
+/** Every action of the API: what it takes and which entity it returns. */
 export interface Api {
   addCharacter: { params: Empty; body: Omit<Character, "id">; data: Character };
   removeCharacter: { params: { characterId: string }; body: Empty; data: Character };
@@ -22,9 +22,6 @@ export interface Api {
     body: { sceneId?: string | undefined };
     data: Notification[];
   };
-  /** Both return the emails that have access now. */
-  shareScene: { params: SceneRef; body: { email: string }; data: string[] };
-  unshareScene: { params: SceneRef & { email: string }; body: Empty; data: string[] };
 }
 
 export type Action = keyof Api;
@@ -49,8 +46,6 @@ export const ROUTES: Record<Action, Route> = {
   approveTake: { method: "PUT", path: `${SHOT}/approval` },
   removeApproval: { method: "DELETE", path: `${SHOT}/approval` },
   readNotifications: { method: "POST", path: "/api/notifications/read" },
-  shareScene: { method: "POST", path: "/api/scenes/:sceneId/people" },
-  unshareScene: { method: "DELETE", path: "/api/scenes/:sceneId/people/:email" },
 };
 
 /** Every answer has one of these two shapes, whatever the action. */

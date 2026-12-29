@@ -15,8 +15,7 @@ interface Props {
   takes: Take[];
   /** Prompt the shot would use now; a take with another one predates the edits. */
   prompt: string;
-  /** Missing when the scene is only shown. */
-  onApprove?: ((takeId: string) => Promise<boolean>) | undefined;
+  onApprove: (takeId: string) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -29,7 +28,7 @@ export function TakesDialog({ shot, takes, prompt, onApprove, onClose }: Props) 
         <DialogHeader>
           <DialogTitle>Дублі шота {shot.n}</DialogTitle>
           <DialogDescription>{shot.action}</DialogDescription>
-          {generating && onApprove && (
+          {generating && (
             <p>Генерується новий дубль. Апрувнути можна буде, коли він закінчиться.</p>
           )}
         </DialogHeader>
@@ -49,7 +48,7 @@ export function TakesDialog({ shot, takes, prompt, onApprove, onClose }: Props) 
                 <strong className="flex min-h-9 items-center text-green-700 dark:text-green-400">
                   ✓ Апрувнуто
                 </strong>
-              ) : onApprove ? (
+              ) : (
                 <Button
                   type="button"
                   variant="success"
@@ -60,7 +59,7 @@ export function TakesDialog({ shot, takes, prompt, onApprove, onClose }: Props) 
                 >
                   Апрув
                 </Button>
-              ) : null}
+              )}
             </li>
           ))}
         </ul>

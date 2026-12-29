@@ -73,21 +73,19 @@ export interface Scene {
   shots: Shot[];
 }
 
-/** Something that happened while the user may have been looking elsewhere. */
+/** Something that happened while Anya may have been looking elsewhere. */
 export type NotificationEvent =
   | { type: "breakdown-done"; shots: number; warnings: number }
   | { type: "breakdown-failed" }
   /** Nothing in the scene is being generated any more; counts of the takes since the last time. */
-  | { type: "frames"; ready: number; failed: number }
-  /** Somebody lets the user look at their scene. */
-  | { type: "shared"; owner: string };
+  | { type: "frames"; ready: number; failed: number };
 
 export type Notification = NotificationEvent & {
   id: string;
   createdAt: number;
   read: boolean;
   sceneId: string;
-  /** Title of the scene, kept because access to it may be taken back. */
+  /** Title of the scene. */
   title: string;
 };
 
@@ -103,45 +101,13 @@ export const HEARTBEAT_MS = 3000;
 /** Sent instead of a state when nothing has changed. */
 export const PING = "ping";
 
-/** Close code of the event stream when the session is missing or over. */
-export const SIGNED_OUT = 4401;
-
-export const MIN_PASSWORD = 8;
-
-export interface User {
-  email: string;
-  /** Opened the link from a letter or came from Google: the address is really theirs.
-   *  Always true while the server can't send letters. */
-  verified: boolean;
-}
-
 /** Everything the UI needs; pushed as a whole on every change. */
 export interface AppState {
-  user: User;
   llm: LlmInfo;
-  /** The server can send letters. */
-  mailReady: boolean;
   characters: Character[];
   scenes: Scene[];
-  /** Emails with access to the user's scenes, by scene id. */
-  people: Record<string, string[]>;
-  /** Other people's scenes, only to look at. */
-  shared: SharedScene[];
   /** The oldest first. */
   notifications: Notification[];
-}
-
-export interface SharedScene {
-  scene: Scene;
-  /** Email of the owner. */
-  owner: string;
-  /** The owner's characters who are in this scene. */
-  characters: Character[];
-}
-
-/** Ways to sign in besides the password; known before anyone has signed in. */
-export interface SignInOptions {
-  google: boolean;
 }
 
 export interface ShotPatch {

@@ -7,23 +7,28 @@ import { breakDownScene } from "./breakdown/run.ts";
 import { UserError } from "./errors.ts";
 import { GenerationError, type Generator } from "./generator.ts";
 import type { Llm } from "./llm/client.ts";
-import type { Queue } from "./queue.ts";
+import { Queue } from "./queue.ts";
 import type { Store } from "./store.ts";
 
 export const MAX_PARALLEL = 3;
+
+interface Job {
+  scene: Scene;
+  shot: Shot;
+  take: Take;
+}
 
 interface Deps {
   store: Store;
   llm: Llm;
   generate: Generator;
-  /** Common to all users: the limit is on the service, not on a person. */
-  queue: Queue;
 }
 
-/** Every rule about one user's scenes, shots and takes. Knows nothing about HTTP. */
+/** Every rule about scenes, shots and takes. Knows nothing about HTTP. */
 export class Studio {
   /** Takes finished since the last notification, by scene id. */
   private readonly finished = new Map<string, { ready: number; failed: number }>();
+  private readonly queue = new Queue<Job>(MAX_PARALLEL, (job) => this.runTake(job));
 
   constructor(private readonly deps: Deps) {
     this.resume();
@@ -144,15 +149,6 @@ export class Studio {
     return shot;
   }
 
-  /** Only a scene with a board: there is nothing to look at before that. */
-  sceneToShare(sceneId: string): Scene {
-    const scene = this.scene(sceneId);
-    if (scene.breakdown.status !== "done") {
-      throw new UserError(409, "Спершу поділіть сцену на шоти.");
-    }
-    return scene;
-  }
-
   readNotifications(sceneId?: string): Notification[] {
     const { store } = this.deps;
     for (const notification of store.notifications) {
@@ -237,15 +233,10 @@ export class Studio {
       error: null,
     };
     shot.takes.push(take);
-    this.addToQueue(scene, shot, take);
+    this.queue.add({ scene, shot, take });
   }
 
-  private addToQueue(scene: Scene, shot: Shot, take: Take): void {
-    const { queue, store } = this.deps;
-    queue.add(store.userId, () => this.runTake(scene, shot, take));
-  }
-
-  private async runTake(scene: Scene, shot: Shot, take: Take): Promise<void> {
+  private async runTake({ scene, shot, take }: Job): Promise<void> {
     const { store, generate } = this.deps;
     take.status = "generating";
     take.startedAt = Date.now();
@@ -280,7 +271,7 @@ export class Studio {
   /** After a restart: put unfinished takes back in line, unblock a cut-off breakdown. */
   private resume(): void {
     const { store } = this.deps;
-    const unfinished: { scene: Scene; shot: Shot; take: Take }[] = [];
+    const unfinished: Job[] = [];
     for (const scene of store.scenes) {
       if (scene.breakdown.status === "running") {
         scene.breakdown = {
@@ -302,7 +293,7 @@ export class Studio {
         a.take.createdAt - b.take.createdAt,
     );
     for (const { take } of unfinished) take.status = "queued";
-    for (const { scene, shot, take } of unfinished) this.addToQueue(scene, shot, take);
+    for (const job of unfinished) this.queue.add(job);
   }
 
   private scene(id: string): Scene {

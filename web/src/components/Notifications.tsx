@@ -78,8 +78,7 @@ export function Notifications({ notifications, openSceneId, onOpen, act }: Props
         </div>
         {notifications.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Тут з'явиться, коли сцену поділено на шоти, кадри готові або хтось поділився з вами
-            сценою.
+            Тут з'явиться, коли сцену поділено на шоти або кадри готові.
           </p>
         ) : (
           <div className="max-h-96 overflow-y-auto">
@@ -126,8 +125,6 @@ function textOf(n: Notification): string {
     case "frames":
       if (n.ready === 0) return `Кадри не вийшли: ${n.failed}`;
       return `Кадри готові: ${n.ready}${n.failed > 0 ? `, не вийшло: ${n.failed}` : ""}`;
-    case "shared":
-      return `${n.owner} ділиться з вами сценою`;
   }
 }
 

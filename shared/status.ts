@@ -18,7 +18,7 @@ export function shotStatus(shot: Shot): ShotStatus {
   return (lastTake(shot)?.status as "ready" | "failed" | undefined) ?? "idle";
 }
 
-/** Take id -> place among the user's own waiting takes, starting from 1. */
+/** Take id -> place in the shared queue, starting from 1. */
 export function queuePositions(scenes: Scene[]): Map<string, number> {
   const queued = scenes
     .flatMap((scene) => scene.shots.flatMap((shot) => shot.takes))

@@ -1,14 +1,11 @@
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseEnv } from "node:util";
 import type { LlmInfo } from "../shared/types.ts";
-import type { MailConfig } from "./mailer.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 export const ENV_FILE = join(ROOT, ".env");
-export const DATA_FILE = join(ROOT, "data", "studio.db");
-const SECRET_FILE = join(ROOT, "data", "auth-secret");
+export const DATA_FILE = join(ROOT, "data", "storyboard.db");
 
 /** All three speak the OpenAI chat-completions protocol, so one client is enough. */
 const PROVIDERS = {
@@ -39,26 +36,6 @@ export function readConfig() {
   return {
     port: Number(get("PORT")) || 3001,
     llm: { baseUrl: get("LLM_BASE_URL") ?? preset?.baseUrl ?? "", apiKey, model },
-    mail: {
-      smtpUrl: get("SMTP_URL") ?? "",
-      from: get("MAIL_FROM") ?? "Mini Storyboard Studio <noreply@localhost>",
-    } satisfies MailConfig,
-    mailReady: get("SMTP_URL") !== undefined,
-    appUrl: (get("APP_URL") ?? "http://localhost:5173").replace(/\/+$/, ""),
-    google:
-      get("GOOGLE_CLIENT_ID") && get("GOOGLE_CLIENT_SECRET")
-        ? { clientId: get("GOOGLE_CLIENT_ID")!, clientSecret: get("GOOGLE_CLIENT_SECRET")! }
-        : undefined,
-    authSecret: get("BETTER_AUTH_SECRET") ?? ownSecret(),
     llmInfo: { provider, model, demo, ready: demo || apiKey !== "" } satisfies LlmInfo,
   };
-}
-
-/** Made up on the first start and kept, so a restart doesn't sign everyone out. */
-function ownSecret(): string {
-  if (!existsSync(SECRET_FILE)) {
-    mkdirSync(dirname(SECRET_FILE), { recursive: true });
-    writeFileSync(SECRET_FILE, randomBytes(32).toString("hex"), { mode: 0o600 });
-  }
-  return readFileSync(SECRET_FILE, "utf8");
 }

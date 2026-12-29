@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { HEARTBEAT_MS, PING, SIGNED_OUT, type AppState } from "../../shared/types.ts";
+import { HEARTBEAT_MS, PING, type AppState } from "../../shared/types.ts";
 
 /** Live copy of the server state. The server is the only source of truth. */
 export function useAppState() {
   const [state, setState] = useState<AppState | null>(null);
   const [online, setOnline] = useState(true);
-  const [signedOut, setSignedOut] = useState(false);
-  const onSignOut = useCallback(() => {
-    // The next person at this computer must not see the previous one's board.
-    setState(null);
-    setOnline(true);
-    setSignedOut(true);
-  }, []);
 
   useEffect(() => {
     let socket: WebSocket;
@@ -41,19 +34,14 @@ export function useAppState() {
         setState(JSON.parse(event.data));
         setOnline(true);
       };
-      socket.onclose = (event) => {
-        if (event.code !== SIGNED_OUT) return reconnect();
-        drop();
-        onSignOut();
-      };
+      socket.onclose = reconnect;
       alive();
     };
-    if (signedOut) return;
     connect();
     return drop;
-  }, [signedOut, onSignOut]);
+  }, []);
 
-  return { state, online, signedOut, onSignIn: () => setSignedOut(false), onSignOut };
+  return { state, online };
 }
 
 /** Current time, ticking every second while `active`. */
