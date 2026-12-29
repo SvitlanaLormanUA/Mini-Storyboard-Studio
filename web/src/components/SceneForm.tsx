@@ -1,3 +1,4 @@
+import { CircleHelp } from "lucide-react";
 import { useState } from "react";
 import { SAMPLE_SCENE } from "../../../shared/sample-scene.ts";
 import type { Character, LlmInfo, Scene } from "../../../shared/types.ts";
@@ -6,6 +7,7 @@ import { CharacterList } from "./CharacterList.tsx";
 import { Notice } from "./Notice.tsx";
 import { SceneList } from "./SceneList.tsx";
 import { Button } from "../ui/shadcn/button.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/shadcn/popover.tsx";
 import { Textarea } from "../ui/shadcn/textarea.tsx";
 
 interface Props {
@@ -60,9 +62,28 @@ export function SceneForm({
             Розбити на шоти
           </Button>
           {!text && (
-            <Button type="button" variant="outline" onClick={() => setText(SAMPLE_SCENE)}>
-              Вставити приклад
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button type="button" variant="outline" onClick={() => setText(SAMPLE_SCENE)}>
+                Вставити приклад
+              </Button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    aria-label="Звідки цей приклад"
+                  >
+                    <CircleHelp />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="text-sm" collisionPadding={16}>
+                  Це сцена з тестового завдання: розмова Maya і Claire в ресторані на даху. Вона
+                  збережена в застосунку, LLM її не вигадує. Після вставки текст можна змінити.
+                </PopoverContent>
+              </Popover>
+            </div>
           )}
         </div>
         {!llm.ready && (
