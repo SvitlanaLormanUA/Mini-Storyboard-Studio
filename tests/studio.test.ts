@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { addUser, openDatabase } from "../server/database.ts";
+import { addStartingCharacters, openDatabase } from "../server/database.ts";
 import { GenerationError, type GeneratedImage } from "../server/generator.ts";
 import { createDemoLlm } from "../server/llm/demo.ts";
 import { Queue } from "../server/queue.ts";
@@ -33,9 +33,12 @@ function manualGenerator() {
 
 function boot() {
   const db = openDatabase(file);
-  // After a "restart" the user is already there.
-  addUser(db, { id: "anya", email: "anya@example.com", password: "" });
-  const store = new Store(db, "anya");
+  let store = new Store(db, "anya");
+  // Empty only the first time, not after a "restart".
+  if (store.characters.length === 0) {
+    addStartingCharacters(db, "anya");
+    store = new Store(db, "anya");
+  }
   const gen = manualGenerator();
   const studio = new Studio({
     store,

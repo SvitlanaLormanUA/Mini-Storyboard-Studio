@@ -47,9 +47,8 @@ export class Workspaces {
   private resume(): void {
     const rows = this.deps.db
       .prepare(
-        `SELECT DISTINCT user_id FROM scenes WHERE user_id IS NOT NULL AND (
-           data LIKE '%"status":"queued"%' OR data LIKE '%"status":"generating"%'
-           OR data LIKE '%"status":"running"%')`,
+        `SELECT DISTINCT user_id FROM scenes WHERE data LIKE '%"status":"queued"%'
+           OR data LIKE '%"status":"generating"%' OR data LIKE '%"status":"running"%'`,
       )
       .all();
     for (const row of rows) this.get(String(row["user_id"]));

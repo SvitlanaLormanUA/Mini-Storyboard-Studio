@@ -3,13 +3,13 @@ import { useState } from "react";
 import { usedCharacters } from "../../shared/rules.ts";
 import type { AppState, Scene } from "../../shared/types.ts";
 import { call } from "./api.ts";
+import { signOut } from "./auth.ts";
 import { Board } from "./components/Board.tsx";
 import { BreakdownFailed, BreakdownRunning } from "./components/BreakdownStatus.tsx";
-import { EmailLink, readEmailLink } from "./components/EmailLink.tsx";
+import { readResetToken, ResetPassword } from "./components/ResetPassword.tsx";
 import { SceneForm } from "./components/SceneForm.tsx";
 import { SignIn } from "./components/SignIn.tsx";
 import { ThemeButton } from "./components/ThemeButton.tsx";
-import { VerifyNotice } from "./components/VerifyNotice.tsx";
 import { Combobox } from "./ui/Combobox.tsx";
 import { useAct, useAppState, useHash } from "./hooks.ts";
 import { Button } from "./ui/shadcn/button.tsx";
@@ -17,10 +17,10 @@ import { Button } from "./ui/shadcn/button.tsx";
 const NEW = "new";
 
 export function App() {
-  const { state, online, signedOut, onSignIn } = useAppState();
+  const { state, online, signedOut, onSignIn, onSignOut } = useAppState();
   const [hash] = useHash();
-  const link = readEmailLink(hash);
-  if (link) return <EmailLink key={link.token} {...link} />;
+  const resetToken = readResetToken(hash);
+  if (resetToken) return <ResetPassword key={resetToken} token={resetToken} />;
   if (signedOut) return <SignIn onSignIn={onSignIn} />;
   if (!state) {
     return (
@@ -29,10 +29,16 @@ export function App() {
       </p>
     );
   }
-  return <Workspace state={state} online={online} />;
+  return <Workspace state={state} online={online} onSignOut={onSignOut} />;
 }
 
-function Workspace({ state, online }: { state: AppState; online: boolean }) {
+interface WorkspaceProps {
+  state: AppState;
+  online: boolean;
+  onSignOut: () => void;
+}
+
+function Workspace({ state, online, onSignOut }: WorkspaceProps) {
   const [hash, setHash] = useHash();
   const { act, error, clearError } = useAct();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -62,7 +68,7 @@ function Workspace({ state, online }: { state: AppState; online: boolean }) {
             size="icon"
             aria-label={`Вийти з акаунта ${user.email}`}
             title={`Вийти (${user.email})`}
-            onClick={() => act(() => call("logout", {}, {}))}
+            onClick={() => act(() => signOut().then(onSignOut))}
           >
             <LogOut />
           </Button>
@@ -88,8 +94,6 @@ function Workspace({ state, online }: { state: AppState; online: boolean }) {
           </nav>
         )}
       </header>
-
-      {!user.verified && <VerifyNotice user={user} act={act} />}
 
       {(!online || error) && (
         <div

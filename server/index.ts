@@ -1,6 +1,6 @@
 import { watchFile } from "node:fs";
 import { createApp } from "./app.ts";
-import { Auth } from "./auth.ts";
+import { createAuth } from "./auth.ts";
 import { DATA_FILE, ENV_FILE, readConfig } from "./config.ts";
 import { openDatabase } from "./database.ts";
 import { createFakeGenerator } from "./generator.ts";
@@ -10,13 +10,13 @@ import { createMailer } from "./mailer.ts";
 import { Workspaces } from "./workspaces.ts";
 
 function setUp() {
-  const { llm, llmInfo, mail, port } = readConfig();
+  const { llm, llmInfo, mail, port, appUrl, authSecret } = readConfig();
   const client: Llm = llmInfo.demo ? createDemoLlm() : createLlmClient(llm);
   console.log(`LLM: ${llmInfo.provider} (${llmInfo.model})`);
   if (!llmInfo.ready) {
     console.log("Немає LLM_API_KEY: додайте ключ у .env або поставте LLM_PROVIDER=demo.");
   }
-  return { client, info: llmInfo, mailer: createMailer(mail), port };
+  return { client, info: llmInfo, mailer: createMailer(mail), port, appUrl, authSecret };
 }
 
 let current = setUp();
@@ -26,14 +26,20 @@ const workspaces = new Workspaces({
   llm: { complete: (messages) => current.client.complete(messages) },
   generate: createFakeGenerator(),
 });
+const auth = await createAuth({
+  db,
+  secret: current.authSecret,
+  appUrl: current.appUrl,
+  mailer: () => current.mailer,
+});
 const app = createApp({
-  auth: new Auth(db, () => current.mailer),
+  auth,
   workspaces,
   llmInfo: () => current.info,
 });
 
 // `tsx watch` ignores dotfiles even with --include, so pick up a new key here.
-// Everything except PORT applies at once, without interrupting generation.
+// Everything except PORT, APP_URL and BETTER_AUTH_SECRET applies at once, without interrupting generation.
 watchFile(ENV_FILE, { interval: 1000 }, () => {
   try {
     current = setUp();

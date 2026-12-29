@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseEnv } from "node:util";
 import type { LlmInfo } from "../shared/types.ts";
 import type { MailConfig } from "./mailer.ts";
@@ -7,6 +8,7 @@ import type { MailConfig } from "./mailer.ts";
 const ROOT = join(import.meta.dirname, "..");
 export const ENV_FILE = join(ROOT, ".env");
 export const DATA_FILE = join(ROOT, "data", "studio.db");
+const SECRET_FILE = join(ROOT, "data", "auth-secret");
 
 /** All three speak the OpenAI chat-completions protocol, so one client is enough. */
 const PROVIDERS = {
@@ -40,8 +42,18 @@ export function readConfig() {
     mail: {
       smtpUrl: get("SMTP_URL") ?? "",
       from: get("MAIL_FROM") ?? "Mini Storyboard Studio <noreply@localhost>",
-      appUrl: (get("APP_URL") ?? "http://localhost:5173").replace(/\/+$/, ""),
     } satisfies MailConfig,
+    appUrl: (get("APP_URL") ?? "http://localhost:5173").replace(/\/+$/, ""),
+    authSecret: get("BETTER_AUTH_SECRET") ?? ownSecret(),
     llmInfo: { provider, model, demo, ready: demo || apiKey !== "" } satisfies LlmInfo,
   };
+}
+
+/** Made up on the first start and kept, so a restart doesn't sign everyone out. */
+function ownSecret(): string {
+  if (!existsSync(SECRET_FILE)) {
+    mkdirSync(dirname(SECRET_FILE), { recursive: true });
+    writeFileSync(SECRET_FILE, randomBytes(32).toString("hex"), { mode: 0o600 });
+  }
+  return readFileSync(SECRET_FILE, "utf8");
 }

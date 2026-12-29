@@ -1,4 +1,3 @@
-import type { LetterResult } from "../../shared/api.ts";
 import type { ShotStatus } from "../../shared/status.ts";
 import type { Framing } from "../../shared/types.ts";
 
@@ -53,14 +52,3 @@ export function nextStep(counts: Counts): string {
   const text = todo.join(" та ");
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
-
-/** Doesn't say whether there is such an account. */
-export const resetSent = ({ sends }: LetterResult) =>
-  sends
-    ? "Якщо акаунт із цією поштою є, лист уже в дорозі. Перевірте й спам."
-    : "Якщо акаунт із цією поштою є, посилання надруковано в терміналі сервера: пошту не налаштовано.";
-
-export const letterSent = ({ sends }: LetterResult) =>
-  sends
-    ? "Лист надіслано. Якщо його немає, перевірте спам."
-    : "Пошту на сервері не налаштовано, тому посилання надруковано в його терміналі.";

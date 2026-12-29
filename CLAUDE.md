@@ -24,8 +24,7 @@ npm run format
 ## Де що живе
 
 - Правила сцен, шотів і дублів: `server/studio.ts`. Там немає нічого про HTTP.
-- Акаунти й сеанси: `server/auth.ts`. Дані користувача бери лише через `workspaces.get(userId)`, де `userId` із сеансу, а не із запиту.
-- Зміна таблиць: `server/database.ts`, з новою версією `user_version` і переходом зі старої.
+- Акаунти й сеанси веде Better Auth: `server/auth.ts` лише його налаштовує, в інтерфейсі `web/src/auth.ts`. Дані користувача бери лише через `workspaces.get(userId)`, де `userId` із сеансу, а не із запиту.
 - Правила шота: `shared/rules.ts`. Їх використовують і сервер, і форма, тому не дублюй їх.
 - Нова дія API: спершу `shared/api.ts` (тип і адреса), потім обробник у `server/app.ts`, в інтерфейсі `call("назва", …)`. Відповідь `{ data }` або `{ error: { message } }`.
 - Очікувана помилка: `throw new UserError(status, "текст для Ані")`.

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { MIN_PASSWORD } from "../../../shared/types.ts";
-import { call } from "../api.ts";
-import { resetSent } from "../text.ts";
+import { requestReset, signIn, signUp } from "../auth.ts";
 import { Button } from "../ui/shadcn/button.tsx";
 import { Input } from "../ui/shadcn/input.tsx";
 import { AccountPage } from "./AccountPage.tsx";
@@ -53,13 +52,16 @@ export function SignIn({ onSignIn }: { onSignIn: () => void }) {
           setSending(true);
           try {
             if (mode === "forgot") {
-              const result = await call("requestReset", {}, { email });
-              setSent(resetSent(result));
+              await requestReset(email);
+              // Says the same whether or not there is such an account.
+              setSent(
+                "Якщо акаунт із цією поштою є, лист уже в дорозі. Перевірте й спам. Якщо пошту на сервері не налаштовано, посилання буде в його терміналі.",
+              );
               setError(null);
               setSending(false);
               return;
             }
-            await call(mode, {}, { email, password });
+            await (mode === "login" ? signIn : signUp)({ email, password });
             onSignIn();
           } catch (cause) {
             setSent(null);
@@ -93,7 +95,7 @@ export function SignIn({ onSignIn }: { onSignIn: () => void }) {
             <Input
               type="password"
               autoComplete={mode === "login" ? "current-password" : "new-password"}
-              maxLength={200}
+              maxLength={128}
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}

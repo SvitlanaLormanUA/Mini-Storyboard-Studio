@@ -92,8 +92,6 @@ export const MIN_PASSWORD = 8;
 
 export interface User {
   email: string;
-  /** Opened the link from a letter, so the address is theirs. */
-  verified: boolean;
 }
 
 /** Everything the UI needs; pushed as a whole on every change. */

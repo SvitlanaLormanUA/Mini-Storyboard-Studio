@@ -6,6 +6,12 @@ export function useAppState() {
   const [state, setState] = useState<AppState | null>(null);
   const [online, setOnline] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
+  const onSignOut = useCallback(() => {
+    // The next person at this computer must not see the previous one's board.
+    setState(null);
+    setOnline(true);
+    setSignedOut(true);
+  }, []);
 
   useEffect(() => {
     let socket: WebSocket;
@@ -38,19 +44,16 @@ export function useAppState() {
       socket.onclose = (event) => {
         if (event.code !== SIGNED_OUT) return reconnect();
         drop();
-        // The next person at this computer must not see the previous one's board.
-        setState(null);
-        setOnline(true);
-        setSignedOut(true);
+        onSignOut();
       };
       alive();
     };
     if (signedOut) return;
     connect();
     return drop;
-  }, [signedOut]);
+  }, [signedOut, onSignOut]);
 
-  return { state, online, signedOut, onSignIn: () => setSignedOut(false) };
+  return { state, online, signedOut, onSignIn: () => setSignedOut(false), onSignOut };
 }
 
 /** Current time, ticking every second while `active`. */
