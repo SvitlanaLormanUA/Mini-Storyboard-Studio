@@ -3,7 +3,8 @@ import type { Character, Shot } from "../../../shared/types.ts";
 interface Props {
   shot: Shot;
   characters: Character[];
-  onEdit: () => void;
+  /** Missing when the scene is only shown. */
+  onEdit?: (() => void) | undefined;
 }
 
 export function ShotText({ shot, characters, onEdit }: Props) {
@@ -28,9 +29,9 @@ export function ShotText({ shot, characters, onEdit }: Props) {
             Одяг {nameOf(id)}: {outfit}
           </p>
         ))}
-        {shot.approvedTakeId && <p>Щоб редагувати, зніміть апрув.</p>}
+        {onEdit && shot.approvedTakeId && <p>Щоб редагувати, зніміть апрув.</p>}
       </div>
-      {!shot.approvedTakeId && (
+      {onEdit && !shot.approvedTakeId && (
         <button
           type="button"
           className="mt-auto cursor-pointer self-start py-1 text-blue-600 dark:text-blue-400 underline underline-offset-3"

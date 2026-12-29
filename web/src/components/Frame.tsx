@@ -9,6 +9,7 @@ interface Props {
   active: Take | undefined;
   failed: Take | undefined;
   position: number | undefined;
+  readOnly: boolean;
   onOpen: () => void;
 }
 
@@ -18,7 +19,7 @@ const NEUTRAL =
   "border-dashed border-slate-400 bg-muted/50 text-muted-foreground dark:border-slate-500";
 
 /** The 9:16 picture area. Always the same size, whatever is inside. */
-export function Frame({ shot, selected, active, failed, position, onOpen }: Props) {
+export function Frame({ shot, selected, active, failed, position, readOnly, onOpen }: Props) {
   const approved = selected !== undefined && selected.id === shot.approvedTakeId;
   const [approvedOnLoad] = useState(approved);
 
@@ -48,7 +49,7 @@ export function Frame({ shot, selected, active, failed, position, onOpen }: Prop
       <div
         className={`${EMPTY} ${running ? "border-blue-600 bg-blue-50/50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300" : NEUTRAL}`}
       >
-        <Waiting take={active} position={position} />
+        <Waiting take={active} position={readOnly ? undefined : position} />
       </div>
     );
   }
@@ -59,7 +60,9 @@ export function Frame({ shot, selected, active, failed, position, onOpen }: Prop
         className={`${EMPTY} border-red-700 bg-red-50/40 text-red-700 dark:border-red-500 dark:bg-red-950/40 dark:text-red-300`}
       >
         <strong>Кадр не вийшов</strong>
-        <span>{failed.error} Натисніть «Спробувати ще раз».</span>
+        <span>
+          {failed.error} {!readOnly && "Натисніть «Спробувати ще раз»."}
+        </span>
       </div>
     );
   }
@@ -85,7 +88,7 @@ function Waiting({ take, position, short }: WaitingProps) {
     </>
   ) : (
     <>
-      <strong>{position}-й у вашій черзі</strong>
+      <strong>{position ? `${position}-й у вашій черзі` : "Чекає в черзі"}</strong>
       <span>Запуститься сам</span>
     </>
   );

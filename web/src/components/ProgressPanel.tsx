@@ -1,3 +1,4 @@
+import { UserPlus } from "lucide-react";
 import { shotStatus, type ShotStatus } from "../../../shared/status.ts";
 import type { Shot } from "../../../shared/types.ts";
 import { STATUS } from "../status-view.ts";
@@ -6,13 +7,16 @@ import { Button } from "../ui/shadcn/button.tsx";
 
 interface Props {
   shots: Shot[];
+  /** Whose scene it is, if it is only shown. */
+  owner: string | undefined;
   onGenerate: (status: "idle" | "failed") => void;
+  onShare: () => void;
   onJump: (shotId: string) => void;
 }
 
 const LEGEND: ShotStatus[] = ["approved", "ready", "failed", "generating", "queued", "idle"];
 
-export function ProgressPanel({ shots, onGenerate, onJump }: Props) {
+export function ProgressPanel({ shots, owner, onGenerate, onShare, onJump }: Props) {
   const counts: Counts = { idle: 0, queued: 0, generating: 0, ready: 0, failed: 0, approved: 0 };
   for (const shot of shots) counts[shotStatus(shot)]++;
   // An approved shot that is getting one more take is still approved.
@@ -29,26 +33,33 @@ export function ProgressPanel({ shots, onGenerate, onJump }: Props) {
           <h1 className="text-2xl font-semibold">
             {approved} з {plural(shots.length, "шота", "шотів", "шотів")} апрувнуто
           </h1>
-          <p role="status">{nextStep(counts)}</p>
+          <p role="status" className="wrap-anywhere">
+            {owner ? `Лише перегляд. Автор сцени: ${owner}.` : nextStep(counts)}
+          </p>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          {counts.failed > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              className="border-red-300 text-red-700 hover:text-red-700 dark:border-red-800 dark:text-red-400 dark:hover:text-red-400"
-              onClick={() => onGenerate("failed")}
-            >
-              Повторити невдалі ({counts.failed})
+        {!owner && (
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={onShare}>
+              <UserPlus /> Поділитися
             </Button>
-          )}
-          {counts.idle > 0 && (
-            <Button type="button" onClick={() => onGenerate("idle")}>
-              {counts.idle === shots.length ? "Згенерувати всі" : "Згенерувати решту"} (
-              {counts.idle})
-            </Button>
-          )}
-        </div>
+            {counts.failed > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                className="border-red-300 text-red-700 hover:text-red-700 dark:border-red-800 dark:text-red-400 dark:hover:text-red-400"
+                onClick={() => onGenerate("failed")}
+              >
+                Повторити невдалі ({counts.failed})
+              </Button>
+            )}
+            {counts.idle > 0 && (
+              <Button type="button" onClick={() => onGenerate("idle")}>
+                {counts.idle === shots.length ? "Згенерувати всі" : "Згенерувати решту"} (
+                {counts.idle})
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Width of a segment = seconds of screen time. */}

@@ -44,6 +44,10 @@ export function readConfig() {
       from: get("MAIL_FROM") ?? "Mini Storyboard Studio <noreply@localhost>",
     } satisfies MailConfig,
     appUrl: (get("APP_URL") ?? "http://localhost:5173").replace(/\/+$/, ""),
+    google:
+      get("GOOGLE_CLIENT_ID") && get("GOOGLE_CLIENT_SECRET")
+        ? { clientId: get("GOOGLE_CLIENT_ID")!, clientSecret: get("GOOGLE_CLIENT_SECRET")! }
+        : undefined,
     authSecret: get("BETTER_AUTH_SECRET") ?? ownSecret(),
     llmInfo: { provider, model, demo, ready: demo || apiKey !== "" } satisfies LlmInfo,
   };

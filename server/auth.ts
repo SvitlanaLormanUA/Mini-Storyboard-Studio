@@ -5,7 +5,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
 import { MIN_PASSWORD } from "../shared/types.ts";
 import { addStartingCharacters } from "./database.ts";
-import type { Mailer } from "./mailer.ts";
+import type { Mail, Mailer } from "./mailer.ts";
 
 interface Options {
   db: DatabaseSync;
@@ -14,6 +14,8 @@ interface Options {
   /** Address of the interface, for the links in letters. */
   appUrl: string;
   mailer: () => Mailer;
+  google?: { clientId: string; clientSecret: string } | undefined;
+  onVerified: (email: string) => void;
 }
 
 export type Auth = Awaited<ReturnType<typeof createAuth>>;
@@ -22,7 +24,12 @@ export type Auth = Awaited<ReturnType<typeof createAuth>>;
 const IP_HEADER = "x-client-ip";
 
 /** Accounts, passwords and sessions: all of it is Better Auth, this is only the setup. */
-export async function createAuth({ db, secret, appUrl, mailer }: Options) {
+export async function createAuth(options: Options) {
+  const { db, secret, appUrl, mailer, google, onVerified } = options;
+  // Not awaited: a slow answer would show that the account exists.
+  const sendLater = (mail: Mail) =>
+    void mailer()(mail).catch((error) => console.error("Лист не надіслано:", error));
+
   const auth = betterAuth({
     database: db,
     secret,
@@ -37,14 +44,29 @@ export async function createAuth({ db, secret, appUrl, mailer }: Options) {
       sendResetPassword: async ({ user, token }) => {
         // After "#", so that the token never gets into server logs.
         const link = `${appUrl}/#reset=${token}`;
-        // Not awaited: a slow answer would show that the account exists.
-        mailer()({
+        sendLater({
           to: user.email,
           subject: "Новий пароль для Mini Storyboard Studio",
           text: `Щоб задати новий пароль, відкрийте посилання:\n${link}\n\nВоно діє 1 годину й лише один раз. Якщо ви цього не просили, нічого не робіть: пароль не зміниться.`,
-        }).catch((error) => console.error("Лист не надіслано:", error));
+        });
       },
     },
+    // Not needed to work with one's own scenes, only to share them and to see other people's.
+    emailVerification: {
+      sendOnSignUp: true,
+      expiresIn: 3 * 24 * 60 * 60,
+      sendVerificationEmail: async ({ user, token }) => {
+        sendLater({
+          to: user.email,
+          subject: "Підтвердьте пошту в Mini Storyboard Studio",
+          text: `Щоб підтвердити пошту, відкрийте посилання:\n${appUrl}/#verify=${token}\n\nВоно діє 3 дні. Якщо ви не створювали акаунт, нічого не робіть.`,
+        });
+      },
+      afterEmailVerification: async (user) => onVerified(user.email),
+    },
+    // An account whose email isn't confirmed is not joined with Google: anybody could have
+    // made it. That is how Better Auth works by default.
+    ...(google && { socialProviders: { google: { ...google, prompt: "select_account" } } }),
     // Fixed: the live stream and the actions have no way to renew the cookie.
     session: { expiresIn: 30 * 24 * 60 * 60, disableSessionRefresh: true },
     // By default the limits work only in production.

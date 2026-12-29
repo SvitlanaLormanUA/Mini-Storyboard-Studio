@@ -92,6 +92,8 @@ export const MIN_PASSWORD = 8;
 
 export interface User {
   email: string;
+  /** Opened the link from a letter or came from Google: the address is really theirs. */
+  verified: boolean;
 }
 
 /** Everything the UI needs; pushed as a whole on every change. */
@@ -100,6 +102,23 @@ export interface AppState {
   llm: LlmInfo;
   characters: Character[];
   scenes: Scene[];
+  /** Emails with access to the user's scenes, by scene id. */
+  people: Record<string, string[]>;
+  /** Other people's scenes, only to look at. */
+  shared: SharedScene[];
+}
+
+export interface SharedScene {
+  scene: Scene;
+  /** Email of the owner. */
+  owner: string;
+  /** The owner's characters who are in this scene. */
+  characters: Character[];
+}
+
+/** Ways to sign in besides the password; known before anyone has signed in. */
+export interface SignInOptions {
+  google: boolean;
 }
 
 export interface ShotPatch {

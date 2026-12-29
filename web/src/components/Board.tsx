@@ -20,6 +20,9 @@ interface Props {
   scenes: Scene[];
   characters: Character[];
   warnings: Issue[];
+  /** Email of the owner, if somebody else's scene is only shown. */
+  owner?: string;
+  onShare?: () => void;
   act: Act;
 }
 
@@ -31,7 +34,15 @@ const FILTERS = [
   ...Object.entries(STATUS).map(([value, { label }]) => ({ value, label })),
 ];
 
-export function Board({ scene, scenes, characters, warnings, act }: Props) {
+export function Board({
+  scene,
+  scenes,
+  characters,
+  warnings,
+  owner,
+  onShare = () => {},
+  act,
+}: Props) {
   const positions = queuePositions(scenes);
   // Shots are matched once, when the filter is picked: otherwise a card would vanish from
   // under the cursor as soon as its generation ends or it gets approved.
@@ -84,6 +95,8 @@ export function Board({ scene, scenes, characters, warnings, act }: Props) {
     <main>
       <ProgressPanel
         shots={scene.shots}
+        owner={owner}
+        onShare={onShare}
         onGenerate={(status) => act(() => call("generateMany", { sceneId: scene.id }, { status }))}
         onJump={jumpTo}
       />
@@ -122,6 +135,7 @@ export function Board({ scene, scenes, characters, warnings, act }: Props) {
               positions={positions}
               seen={seen.current!}
               editing={editing.has(shot.id)}
+              readOnly={owner !== undefined}
               onEditing={(on) => toggleEditing(shot.id, on)}
               act={act}
             />

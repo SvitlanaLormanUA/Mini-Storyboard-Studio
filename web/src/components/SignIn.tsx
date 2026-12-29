@@ -1,6 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MIN_PASSWORD } from "../../../shared/types.ts";
-import { requestReset, signIn, signUp } from "../auth.ts";
+import {
+  getSignInOptions,
+  requestReset,
+  signIn,
+  signInWithGoogle,
+  signUp,
+  takeGoogleError,
+} from "../auth.ts";
 import { Button } from "../ui/shadcn/button.tsx";
 import { Input } from "../ui/shadcn/input.tsx";
 import { AccountPage } from "./AccountPage.tsx";
@@ -26,9 +33,20 @@ export function SignIn({ onSignIn }: { onSignIn: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(takeGoogleError);
+  const [google, setGoogle] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const { title, submit, question, other } = MODES[mode];
+
+  useEffect(() => {
+    // The error has been read: a reload must not show it again.
+    if (location.search) history.replaceState(null, "", `/${location.hash}`);
+    // Without an answer there is just no button; the password form reports a dead server.
+    getSignInOptions().then(
+      (options) => setGoogle(options.google),
+      () => {},
+    );
+  }, []);
 
   const switchTo = (next: keyof typeof MODES) => {
     setMode(next);
@@ -42,7 +60,7 @@ export function SignIn({ onSignIn }: { onSignIn: () => void }) {
       hint={
         mode === "forgot"
           ? "Надішлемо посилання, за яким можна задати новий пароль."
-          : "Ваші сцени й персонажів бачите лише ви."
+          : "Ваші сцени й персонажів бачите лише ви й ті, з ким поділитеся."
       }
     >
       <form
@@ -112,6 +130,15 @@ export function SignIn({ onSignIn }: { onSignIn: () => void }) {
           {submit}
         </Button>
       </form>
+      {google && mode !== "forgot" && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => signInWithGoogle().catch((cause: Error) => setError(cause.message))}
+        >
+          <GoogleLogo /> Увійти через Google
+        </Button>
+      )}
       {mode === "login" && (
         <Button
           type="button"
@@ -134,5 +161,28 @@ export function SignIn({ onSignIn }: { onSignIn: () => void }) {
         </Button>
       </p>
     </AccountPage>
+  );
+}
+
+function GoogleLogo() {
+  return (
+    <svg viewBox="0 0 48 48" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8a10.1 10.1 0 0 1-4.4 6.6v5.5h7.1c4.200-3.800 6.600-9.500 6.600-16.100z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 46c5.900 0 10.900-2 14.500-5.400l-7.100-5.500c-2 1.300-4.500 2.100-7.400 2.100-5.700 0-10.500-3.800-12.300-9H4.300v5.700A22 22 0 0 0 24 46z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M11.700 28.200a13.200 13.200 0 0 1 0-8.400v-5.700H4.300a22 22 0 0 0 0 19.800l7.400-5.700z"
+      />
+      <path
+        fill="#EA4335"
+        d="M24 10.800c3.200 0 6.100 1.100 8.400 3.300l6.300-6.300A22 22 0 0 0 4.300 14.100l7.400 5.700c1.800-5.200 6.600-9 12.300-9z"
+      />
+    </svg>
   );
 }

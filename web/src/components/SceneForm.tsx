@@ -1,7 +1,7 @@
 import { CircleHelp } from "lucide-react";
 import { useState } from "react";
 import { SAMPLE_SCENE } from "../../../shared/sample-scene.ts";
-import type { Character, LlmInfo, Scene } from "../../../shared/types.ts";
+import type { Character, LlmInfo, Scene, SharedScene } from "../../../shared/types.ts";
 import type { Act } from "../hooks.ts";
 import { CharacterList } from "./CharacterList.tsx";
 import { Notice } from "./Notice.tsx";
@@ -18,6 +18,8 @@ interface Props {
   initialText?: string;
   /** Earlier scenes to go back to. */
   scenes?: Scene[];
+  /** Other people's scenes to look at. */
+  shared?: SharedScene[];
   onOpen?: (sceneId: string) => void;
   onSubmit: (text: string) => Promise<boolean>;
   act: Act;
@@ -30,6 +32,7 @@ export function SceneForm({
   used,
   initialText = "",
   scenes = [],
+  shared = [],
   onOpen = () => {},
   onSubmit,
   act,
@@ -87,7 +90,7 @@ export function SceneForm({
 
       <aside className="grid content-start gap-8 md:pt-12">
         {scenes.length > 0 ? (
-          <SceneList scenes={scenes} onOpen={onOpen} />
+          <SceneList title="Ваші сцени" scenes={scenes} onOpen={onOpen} />
         ) : (
           <section>
             <h2 className="text-lg font-semibold">Що буде далі</h2>
@@ -97,6 +100,14 @@ export function SceneForm({
               <li>З готових дублів оберете найкращі й апрувнете.</li>
             </ol>
           </section>
+        )}
+        {shared.length > 0 && (
+          <SceneList
+            title="Поділилися з вами"
+            scenes={shared.map(({ scene }) => scene)}
+            hint={(scene) => shared.find((s) => s.scene === scene)?.owner}
+            onOpen={onOpen}
+          />
         )}
         <CharacterList characters={characters} used={used} act={act} />
       </aside>

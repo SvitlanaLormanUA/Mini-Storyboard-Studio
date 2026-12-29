@@ -1,13 +1,14 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { createApp } from "../server/app.ts";
 import { createAuth } from "../server/auth.ts";
 import { openDatabase } from "../server/database.ts";
 import type { Mail } from "../server/mailer.ts";
 import { createDemoLlm } from "../server/llm/demo.ts";
+import { Sharing } from "../server/sharing.ts";
 import { Workspaces } from "../server/workspaces.ts";
 import { ROUTES } from "../shared/api.ts";
 import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
@@ -15,19 +16,29 @@ import { HEARTBEAT_MS, SIGNED_OUT, type AppState } from "../shared/types.ts";
 
 const PASSWORD = "correct horse";
 
-async function start() {
+async function start(google?: { clientId: string; clientSecret: string }) {
   const db = openDatabase(join(mkdtempSync(join(tmpdir(), "api-")), "studio.db"));
   const generate = async () => ({ imageUrl: "https://example.com/a.jpg" });
   const letters: Mail[] = [];
+  const mailer = () => async (mail: Mail) => void letters.push(mail);
+  const sharing = new Sharing({ db, mailer, appUrl: "http://studio.test" });
   const auth = await createAuth({
     db,
+    google,
+    onVerified: (email) => sharing.notify(email),
     secret: "a secret only for tests, long enough",
     appUrl: "http://studio.test",
-    mailer: () => async (mail) => void letters.push(mail),
+    mailer,
   });
   const workspaces = new Workspaces({ db, llm: createDemoLlm(0), generate });
   const llmInfo = () => ({ provider: "demo", model: "demo", ready: true, demo: true });
-  const app = createApp({ auth, workspaces, llmInfo });
+  const app = createApp({
+    auth,
+    workspaces,
+    sharing,
+    signInOptions: { google: google !== undefined },
+    llmInfo,
+  });
   await app.ready();
 
   /** A new address each time, unless the test is about the limits. */
@@ -50,7 +61,13 @@ async function start() {
     return { store, cookie, app: { inject } };
   };
   const resetToken = () => letters.at(-1)?.text.match(/studio\.test\/#reset=(\S+)/)?.[1] ?? "";
-  return { app, db, signUp, letters, resetToken, post };
+  /** Opens the link from the latest confirmation letter to this address. */
+  const verify = async (email: string) => {
+    const letter = letters.findLast(({ to, text }) => to === email && text.includes("#verify="));
+    const token = letter?.text.match(/#verify=(\S+)/)?.[1];
+    return app.inject({ url: `/api/auth/verify-email?token=${token}` });
+  };
+  return { app, db, signUp, verify, letters, resetToken, post };
 }
 
 let visitors = 0;
@@ -141,7 +158,7 @@ describe("API", () => {
     const { app, server, cookie } = await boot();
     const { states, socket } = await listen(server, cookie);
     await vi.waitFor(() => expect(states).toHaveLength(1));
-    expect(states[0]?.user).toEqual({ email: "anya@example.com" });
+    expect(states[0]?.user).toEqual({ email: "anya@example.com", verified: false });
     const payload = { name: "Nurse", look: "45", outfit: "scrubs" };
     await app.inject({ method: "POST", url: "/api/characters", payload });
     await vi.waitFor(() => expect(states.at(-1)?.characters).toHaveLength(3));
@@ -306,6 +323,175 @@ describe("accounts", () => {
     const known = await post("request-password-reset", { email: "anya@example.com" });
     const unknown = await post("request-password-reset", { email: "nobody@example.com" });
     expect([unknown.statusCode, unknown.json()]).toEqual([known.statusCode, known.json()]);
-    expect(letters.map(({ to }) => to)).toEqual(["anya@example.com"]);
+    expect(letters.some(({ to }) => to === "nobody@example.com")).toBe(false);
+  });
+});
+
+describe("sharing", () => {
+  /** Anya has a board and a confirmed email; Oleh has only signed up. */
+  async function withGuest() {
+    const studio = await start();
+    const anya = await studio.signUp("anya@example.com");
+    await studio.verify("anya@example.com");
+    const oleh = await studio.signUp("oleh@example.com");
+    await anya.app.inject({ method: "POST", url: "/api/scenes", payload: { text: SAMPLE_SCENE } });
+    const scene = anya.store.scenes[0]!;
+    await vi.waitFor(() => expect(scene.breakdown.status).toBe("done"));
+    const people = `/api/scenes/${scene.id}/people`;
+    const invite = (email: string, from = anya) =>
+      from.app.inject({ method: "POST", url: people, payload: { email } });
+    return { ...studio, anya, oleh, scene, people, invite };
+  }
+
+  it("shows a scene live, but only to a confirmed email", async () => {
+    const { app, anya, oleh, scene, invite, verify, letters } = await withGuest();
+    const { states, socket } = await listen(app, oleh.cookie);
+    expect((await invite(" Oleh@Example.com ")).json().data).toEqual(["oleh@example.com"]);
+    expect(letters.at(-1)).toMatchObject({ to: "oleh@example.com" });
+    expect(letters.at(-1)?.text).toContain(`http://studio.test/#${scene.id}`);
+    await vi.waitFor(() => expect(states.length).toBeGreaterThan(1));
+    expect(states.every(({ shared }) => shared.length === 0)).toBe(true);
+
+    await verify("oleh@example.com");
+    await vi.waitFor(() => expect(states.at(-1)?.shared).toHaveLength(1));
+    expect(states.at(-1)?.shared[0]).toMatchObject({ owner: "anya@example.com" });
+    expect(states.at(-1)?.scenes).toEqual([]);
+
+    const url = `/api/scenes/${scene.id}/shots/${scene.shots[0]!.id}/takes`;
+    await anya.app.inject({ method: "POST", url, payload: {} });
+    await vi.waitFor(() =>
+      expect(states.at(-1)?.shared[0]?.scene.shots[0]?.takes[0]?.status).toBe("ready"),
+    );
+    socket.terminate();
+  });
+
+  it("lets a guest look and nothing else", async () => {
+    const { oleh, scene, people, invite, verify } = await withGuest();
+    await verify("oleh@example.com");
+    await invite("oleh@example.com");
+    const shot = `/api/scenes/${scene.id}/shots/${scene.shots[0]!.id}`;
+    const codes = [
+      await oleh.app.inject({ method: "POST", url: `${shot}/takes`, payload: {} }),
+      await oleh.app.inject({ method: "DELETE", url: `${shot}/approval` }),
+      await invite("friend@example.com", oleh),
+    ].map((response) => response.statusCode);
+    expect(codes).toEqual([404, 404, 404]);
+    await oleh.app.inject({ method: "DELETE", url: `${people}/oleh@example.com` });
+    expect((await invite("oleh@example.com")).statusCode).toBe(409);
+  });
+
+  it("takes the access back at once", async () => {
+    const { app, anya, oleh, people, invite, verify } = await withGuest();
+    await verify("oleh@example.com");
+    await invite("oleh@example.com");
+    const { states, socket } = await listen(app, oleh.cookie);
+    await vi.waitFor(() => expect(states.at(-1)?.shared).toHaveLength(1));
+    const url = `${people}/${encodeURIComponent("oleh@example.com")}`;
+    expect((await anya.app.inject({ method: "DELETE", url })).json().data).toEqual([]);
+    await vi.waitFor(() => expect(states.at(-1)?.shared).toHaveLength(0));
+    socket.terminate();
+  });
+
+  it("shows only the characters of that scene", async () => {
+    const { app, anya, oleh, invite, verify } = await withGuest();
+    const secret = { name: "Secret", look: "x", outfit: "y" };
+    await anya.app.inject({ method: "POST", url: "/api/characters", payload: secret });
+    await verify("oleh@example.com");
+    await invite("oleh@example.com");
+    const { states, socket } = await listen(app, oleh.cookie);
+    await vi.waitFor(() => expect(states).toHaveLength(1));
+    expect(states[0]?.shared[0]?.characters.map((c) => c.id)).toEqual(["maya", "claire"]);
+    socket.terminate();
+  });
+
+  it("refuses to send invitations that make no sense or are too many", async () => {
+    const { oleh, letters, invite } = await withGuest();
+    expect((await invite("anya@example.com")).statusCode).toBe(400);
+    expect((await invite("not an email")).statusCode).toBe(400);
+    const codes = [];
+    for (let i = 0; i < 11; i++) codes.push((await invite(`guest${i}@example.com`)).statusCode);
+    expect(codes).toEqual([...Array(10).fill(200), 429]);
+
+    // Oleh's own scene, but his email is not confirmed.
+    await oleh.app.inject({ method: "POST", url: "/api/scenes", payload: { text: SAMPLE_SCENE } });
+    const own = oleh.store.scenes[0]!;
+    await vi.waitFor(() => expect(own.breakdown.status).toBe("done"));
+    const before = letters.length;
+    const url = `/api/scenes/${own.id}/people`;
+    const payload = { email: "friend@example.com" };
+    expect((await oleh.app.inject({ method: "POST", url, payload })).statusCode).toBe(403);
+    expect(letters).toHaveLength(before);
+  });
+});
+
+describe("Google", () => {
+  const KEYS = { clientId: "id.apps.googleusercontent.com", clientSecret: "secret" };
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Goes through the whole sign-in with a stand-in for Google's servers. */
+  async function signIn(studio: Awaited<ReturnType<typeof start>>, email: string) {
+    const begin = await studio.post("sign-in/social", {
+      provider: "google",
+      callbackURL: "/#scene",
+      errorCallbackURL: "/",
+    });
+    const google = new URL(begin.json().url);
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const now = Math.floor(Date.now() / 1000);
+    const claims = {
+      iss: "https://accounts.google.com",
+      aud: KEYS.clientId,
+      sub: `google-${email}`,
+      email,
+      email_verified: true,
+      name: "Name",
+      nonce: google.searchParams.get("nonce") ?? undefined,
+      iat: now,
+      exp: now + 3600,
+    };
+    const id_token = `${part({ alg: "RS256", typ: "JWT" })}.${part(claims)}.c2ln`;
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ access_token: "a", id_token, token_type: "Bearer", expires_in: 3600 }),
+    );
+    const state = google.searchParams.get("state");
+    const back = await studio.app.inject({
+      url: `/api/auth/callback/google?code=c&state=${state}`,
+      headers: { cookie: cookieOf(begin) },
+    });
+    return { google, back };
+  }
+
+  it("is offered only when there are keys", async () => {
+    const options = async (keys?: typeof KEYS) =>
+      (await (await start(keys)).app.inject({ url: "/api/sign-in-options" })).json();
+    expect(await options()).toEqual({ data: { google: false } });
+    expect(await options(KEYS)).toEqual({ data: { google: true } });
+  });
+
+  it("creates an account with a confirmed email and returns to the same scene", async () => {
+    const studio = await start(KEYS);
+    const { google, back } = await signIn(studio, "new@example.com");
+    expect(google.host).toBe("accounts.google.com");
+    expect(google.searchParams.get("redirect_uri")).toBe(
+      "http://studio.test/api/auth/callback/google",
+    );
+    expect(back.headers.location).toMatch(/\/#scene$/);
+    const { states, socket } = await listen(studio.app, cookieOf(back));
+    await vi.waitFor(() => expect(states).toHaveLength(1));
+    expect(states[0]?.user).toEqual({ email: "new@example.com", verified: true });
+    expect(states[0]?.characters).toHaveLength(2);
+    socket.terminate();
+  });
+
+  it("joins an account with a password only if its email is confirmed", async () => {
+    const studio = await start(KEYS);
+    await studio.signUp("anya@example.com");
+    const refused = await signIn(studio, "anya@example.com");
+    expect(refused.back.headers.location).toContain("error=account_not_linked");
+
+    vi.unstubAllGlobals();
+    await studio.verify("anya@example.com");
+    const { back } = await signIn(studio, "anya@example.com");
+    expect(back.headers.location).toMatch(/\/#scene$/);
   });
 });

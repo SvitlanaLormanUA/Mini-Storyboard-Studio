@@ -7,16 +7,17 @@ import { createFakeGenerator } from "./generator.ts";
 import { createLlmClient, type Llm } from "./llm/client.ts";
 import { createDemoLlm } from "./llm/demo.ts";
 import { createMailer } from "./mailer.ts";
+import { Sharing } from "./sharing.ts";
 import { Workspaces } from "./workspaces.ts";
 
 function setUp() {
-  const { llm, llmInfo, mail, port, appUrl, authSecret } = readConfig();
+  const { llm, llmInfo, mail, port, appUrl, authSecret, google } = readConfig();
   const client: Llm = llmInfo.demo ? createDemoLlm() : createLlmClient(llm);
   console.log(`LLM: ${llmInfo.provider} (${llmInfo.model})`);
   if (!llmInfo.ready) {
     console.log("Немає LLM_API_KEY: додайте ключ у .env або поставте LLM_PROVIDER=demo.");
   }
-  return { client, info: llmInfo, mailer: createMailer(mail), port, appUrl, authSecret };
+  return { client, info: llmInfo, mailer: createMailer(mail), port, appUrl, authSecret, google };
 }
 
 let current = setUp();
@@ -26,20 +27,26 @@ const workspaces = new Workspaces({
   llm: { complete: (messages) => current.client.complete(messages) },
   generate: createFakeGenerator(),
 });
+const { appUrl, google } = current;
+const sharing = new Sharing({ db, appUrl, mailer: () => current.mailer });
 const auth = await createAuth({
   db,
   secret: current.authSecret,
-  appUrl: current.appUrl,
+  appUrl,
+  google,
+  onVerified: (email) => sharing.notify(email),
   mailer: () => current.mailer,
 });
 const app = createApp({
   auth,
   workspaces,
+  sharing,
+  signInOptions: { google: google !== undefined },
   llmInfo: () => current.info,
 });
 
 // `tsx watch` ignores dotfiles even with --include, so pick up a new key here.
-// Everything except PORT, APP_URL and BETTER_AUTH_SECRET applies at once, without interrupting generation.
+// Everything except PORT, APP_URL, BETTER_AUTH_SECRET and GOOGLE_* applies at once, without interrupting generation.
 watchFile(ENV_FILE, { interval: 1000 }, () => {
   try {
     current = setUp();

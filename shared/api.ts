@@ -16,6 +16,9 @@ export interface Api {
   selectTake: { params: ShotRef; body: { takeId: string }; data: Shot };
   approveTake: { params: ShotRef; body: { takeId: string }; data: Shot };
   removeApproval: { params: ShotRef; body: Empty; data: Shot };
+  /** Both return the emails that have access now. */
+  shareScene: { params: SceneRef; body: { email: string }; data: string[] };
+  unshareScene: { params: SceneRef & { email: string }; body: Empty; data: string[] };
 }
 
 export type Action = keyof Api;
@@ -39,6 +42,8 @@ export const ROUTES: Record<Action, Route> = {
   selectTake: { method: "PUT", path: `${SHOT}/selection` },
   approveTake: { method: "PUT", path: `${SHOT}/approval` },
   removeApproval: { method: "DELETE", path: `${SHOT}/approval` },
+  shareScene: { method: "POST", path: "/api/scenes/:sceneId/people" },
+  unshareScene: { method: "DELETE", path: "/api/scenes/:sceneId/people/:email" },
 };
 
 /** Every answer has one of these two shapes, whatever the action. */

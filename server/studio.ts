@@ -141,6 +141,15 @@ export class Studio {
     return shot;
   }
 
+  /** Only a scene with a board: there is nothing to look at before that. */
+  sceneToShare(sceneId: string): Scene {
+    const scene = this.scene(sceneId);
+    if (scene.breakdown.status !== "done") {
+      throw new UserError(409, "Спершу поділіть сцену на шоти.");
+    }
+    return scene;
+  }
+
   private startBreakdown(scene: Scene): void {
     const { store, llm } = this.deps;
     const startedAt = Date.now();

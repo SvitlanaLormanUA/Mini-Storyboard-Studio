@@ -15,6 +15,13 @@ const TABLES = ["scenes", "characters"]
         PRIMARY KEY (user_id, id)
       );`,
   )
+  .concat(
+    `
+    CREATE TABLE IF NOT EXISTS shares (
+      owner_id TEXT NOT NULL, scene_id TEXT NOT NULL, email TEXT NOT NULL,
+      PRIMARY KEY (owner_id, scene_id, email)
+    );`,
+  )
   .join("");
 
 export function openDatabase(file: string): DatabaseSync {
