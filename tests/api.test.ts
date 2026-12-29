@@ -6,6 +6,7 @@ import type { InjectOptions } from "fastify";
 import { createApp } from "../server/app.ts";
 import { Auth } from "../server/auth.ts";
 import { openDatabase } from "../server/database.ts";
+import type { Mail } from "../server/mailer.ts";
 import { createDemoLlm } from "../server/llm/demo.ts";
 import { Workspaces } from "../server/workspaces.ts";
 import { ROUTES } from "../shared/api.ts";
@@ -13,11 +14,14 @@ import { SAMPLE_SCENE } from "../shared/sample-scene.ts";
 import { SIGNED_OUT, type AppState } from "../shared/types.ts";
 
 const PASSWORD = "correct horse";
+const PUBLIC = ["register", "login", "requestReset", "resetPassword", "verifyEmail"];
 
 async function start() {
   const db = openDatabase(join(mkdtempSync(join(tmpdir(), "api-")), "studio.db"));
   const generate = async () => ({ imageUrl: "https://example.com/a.jpg" });
-  const auth = new Auth(db);
+  const letters: Mail[] = [];
+  const send = async (mail: Mail) => void letters.push(mail);
+  const auth = new Auth(db, () => ({ sends: true, appUrl: "http://studio.test", send }));
   const workspaces = new Workspaces({ db, llm: createDemoLlm(0), generate });
   const llmInfo = () => ({ provider: "demo", model: "demo", ready: true, demo: true });
   const app = createApp({ auth, workspaces, llmInfo });
@@ -33,7 +37,14 @@ async function start() {
       app.inject({ ...options, headers: { cookie, ...options.headers } });
     return { store, cookie, app: { inject } };
   };
-  return { app, signUp };
+  /** The token from the latest letter of this kind. */
+  const token = (kind: "verify" | "reset") => {
+    const links = letters.map(({ text }) => text.match(/http:\/\/studio\.test\/#(\w+)=(\S+)/));
+    return links.findLast((link) => link?.[1] === kind)?.[2] ?? "";
+  };
+  const request = (method: "POST" | "PUT", url: string, payload: object) =>
+    app.inject({ method, url, payload });
+  return { app, db, signUp, letters, token, request };
 }
 
 async function boot() {
@@ -120,7 +131,7 @@ describe("API", () => {
     const { app, server, cookie } = await boot();
     const { states, socket } = await listen(server, cookie);
     await vi.waitFor(() => expect(states).toHaveLength(1));
-    expect(states[0]?.user).toEqual({ email: "anya@example.com" });
+    expect(states[0]?.user).toEqual({ email: "anya@example.com", verified: false });
     const payload = { name: "Nurse", look: "45", outfit: "scrubs" };
     await app.inject({ method: "POST", url: "/api/characters", payload });
     await vi.waitFor(() => expect(states.at(-1)?.characters).toHaveLength(3));
@@ -158,7 +169,7 @@ describe("accounts", () => {
   it("needs a session for every studio action and for the stream", async () => {
     const { app } = await start();
     for (const [action, { method, path }] of Object.entries(ROUTES)) {
-      if (action === "register" || action === "login") continue;
+      if (PUBLIC.includes(action)) continue;
       const response = await app.inject({ method, url: path, payload: {} });
       expect([action, response.statusCode]).toEqual([action, 401]);
     }
@@ -248,5 +259,80 @@ describe("accounts", () => {
     const codes = (await Promise.all(Array.from({ length: 12 }, guess))).map((r) => r.statusCode);
     expect(codes.filter((code) => code === 401)).toHaveLength(10);
     expect(codes.filter((code) => code === 429)).toHaveLength(2);
+  });
+});
+
+describe("letters", () => {
+  const RESET = "/api/password-reset";
+  const VERIFY = "/api/email-verification";
+
+  it("sets a new password once, ends old sessions and confirms the email", async () => {
+    const { app, signUp, token, request } = await start();
+    const { cookie } = await signUp("anya@example.com");
+    const tab = await listen(app, cookie);
+    expect((await request("POST", RESET, { email: "Anya@example.com" })).statusCode).toBe(200);
+    const link = token("reset");
+
+    // A refused password must not use up the link.
+    const short = await request("PUT", RESET, { token: link, password: "short" });
+    expect(short.statusCode).toBe(400);
+    const done = await request("PUT", RESET, { token: link, password: "brand new one" });
+    expect(done.statusCode).toBe(200);
+    await vi.waitFor(() => expect(tab.codes).toEqual([SIGNED_OUT]));
+
+    const login = async (password: string) =>
+      (await request("POST", "/api/session", { email: "anya@example.com", password })).statusCode;
+    expect(await login(PASSWORD)).toBe(401);
+    expect(await login("brand new one")).toBe(200);
+    const again = await request("PUT", RESET, { token: link, password: "another one" });
+    expect(again.statusCode).toBe(410);
+
+    const fresh = await listen(app, String(done.headers["set-cookie"]).split(";")[0]!);
+    await vi.waitFor(() => expect(fresh.states[0]?.user.verified).toBe(true));
+    fresh.socket.terminate();
+  });
+
+  it("doesn't tell whether an account exists", async () => {
+    const { signUp, letters, request } = await start();
+    await signUp("anya@example.com");
+    const known = await request("POST", RESET, { email: "anya@example.com" });
+    const unknown = await request("POST", RESET, { email: "nobody@example.com" });
+    expect([unknown.statusCode, unknown.json()]).toEqual([known.statusCode, known.json()]);
+    expect(letters.some(({ to }) => to === "nobody@example.com")).toBe(false);
+  });
+
+  it("confirms an email in every open tab", async () => {
+    const { app, signUp, token, request } = await start();
+    const { cookie } = await signUp("anya@example.com");
+    const { states, socket } = await listen(app, cookie);
+    await vi.waitFor(() => expect(states[0]?.user.verified).toBe(false));
+    expect((await request("PUT", VERIFY, { token: token("verify") })).statusCode).toBe(200);
+    await vi.waitFor(() => expect(states.at(-1)?.user.verified).toBe(true));
+    socket.terminate();
+  });
+
+  it("refuses a link of another kind, an old one and one replaced by a newer letter", async () => {
+    const { app, db, signUp, token, request } = await start();
+    const { cookie } = await signUp("anya@example.com");
+    const verify = async (value: string) =>
+      (await request("PUT", VERIFY, { token: value })).statusCode;
+    const first = token("verify");
+    const reset = await request("PUT", RESET, { token: first, password: "brand new one" });
+    expect(reset.statusCode).toBe(410);
+
+    await app.inject({ method: "POST", url: VERIFY, headers: { cookie }, payload: {} });
+    expect(token("verify")).not.toBe(first);
+    expect(await verify(first)).toBe(410);
+    db.exec("UPDATE email_tokens SET expires_at = 0");
+    expect(await verify(token("verify"))).toBe(410);
+  });
+
+  it("limits letters to one address", async () => {
+    const { request } = await start();
+    const codes = [];
+    for (let i = 0; i < 4; i++) {
+      codes.push((await request("POST", RESET, { email: "a@example.com" })).statusCode);
+    }
+    expect(codes).toEqual([200, 200, 200, 429]);
   });
 });

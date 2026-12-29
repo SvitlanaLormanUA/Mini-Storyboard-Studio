@@ -23,6 +23,14 @@ const owned = (table: string) => `
     PRIMARY KEY (user_id, id)
   );`;
 
+/** Added in version 3. Tokens from letters are stored as hashes, like sessions. */
+const EMAILS = `
+  ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE email_tokens (
+    token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users (id),
+    kind TEXT NOT NULL, expires_at INTEGER NOT NULL
+  );`;
+
 export function openDatabase(file: string): DatabaseSync {
   mkdirSync(dirname(file), { recursive: true });
   try {
@@ -60,7 +68,10 @@ interface NewUser {
 export function addUser(db: DatabaseSync, { id, email, password }: NewUser): boolean {
   return transaction(db, () => {
     const added = db
-      .prepare("INSERT INTO users VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
+      .prepare(
+        `INSERT INTO users (id, email, password, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT DO NOTHING`,
+      )
       .run(id, email, password, Date.now());
     if (added.changes === 0) return false;
 
@@ -81,7 +92,9 @@ function open(file: string): DatabaseSync {
     const version = db.prepare("PRAGMA user_version").get()?.["user_version"];
     if (version === 0) {
       transaction(db, () => {
-        db.exec(`${USERS} ${owned("scenes")} ${owned("characters")} PRAGMA user_version = 2;`);
+        db.exec(
+          `${USERS} ${owned("scenes")} ${owned("characters")} ${EMAILS} PRAGMA user_version = 3;`,
+        );
       });
     } else if (version === 1) {
       transaction(db, () => {
@@ -93,8 +106,10 @@ function open(file: string): DatabaseSync {
             INSERT INTO ${table} (id, data) SELECT id, data FROM old_${table} ORDER BY rowid;
             DROP TABLE old_${table};`);
         }
-        db.exec("PRAGMA user_version = 2");
+        db.exec(`${EMAILS} PRAGMA user_version = 3;`);
       });
+    } else if (version === 2) {
+      transaction(db, () => db.exec(`${EMAILS} PRAGMA user_version = 3;`));
     }
     return db;
   } catch (error) {

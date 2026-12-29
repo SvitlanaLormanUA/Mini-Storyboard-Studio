@@ -21,7 +21,7 @@ it("gives data from before accounts to the first user and to nobody else", async
   // Opened twice: the second start must not migrate again.
   openDatabase(file).close();
   const db = openDatabase(file);
-  const auth = new Auth(db);
+  const auth = new Auth(db, () => ({ sends: true, appUrl: "", send: async () => {} }));
   const open = async (email: string) => {
     const token = await auth.register({ email, password: "long enough" });
     const store = new Store(db, auth.session(token)!.user.id);

@@ -1,7 +1,13 @@
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
-import { ROUTES, type AccountAction, type Action, type Api } from "../shared/api.ts";
+import {
+  ACCOUNT_ACTIONS,
+  ROUTES,
+  type AccountAction,
+  type Action,
+  type Api,
+} from "../shared/api.ts";
 import type { AppState, LlmInfo } from "../shared/types.ts";
 import { HEARTBEAT_MS, PING, SIGNED_OUT } from "../shared/types.ts";
 import { SESSION_MS, type Auth, type Session } from "./auth.ts";
@@ -14,6 +20,8 @@ const takeBody = z.object({ takeId: z.string() });
 const noBody = z.object({});
 const shortText = z.string().trim().min(1).max(200);
 const credentials = z.object({ email: z.string().max(254), password: z.string().max(200) });
+
+const linkBody = z.object({ token: z.string().max(100) });
 
 type StudioAction = Exclude<Action, AccountAction>;
 
@@ -138,7 +146,7 @@ export function createApp({ auth, workspaces, llmInfo }: Deps) {
       const { store } = workspaces.get(session.user.id);
       const send = () => {
         const { characters, scenes } = store;
-        const user = { email: session.user.email };
+        const user = auth.user(session.user.id);
         const state: AppState = { user, llm: llmInfo(), characters, scenes };
         socket.send(JSON.stringify(state));
       };
@@ -165,28 +173,51 @@ export function createApp({ auth, workspaces, llmInfo }: Deps) {
     return session;
   };
 
-  for (const action of ["register", "login"] as const) {
+  const closeStreams = (key: string) => {
+    for (const tab of streams.get(key) ?? []) tab.close(SIGNED_OUT);
+  };
+  const account = <A extends AccountAction>(
+    action: A,
+    run: (request: FastifyRequest, reply: FastifyReply) => Api[A]["data"] | Promise<Api[A]["data"]>,
+  ) => {
     const { method, path } = ROUTES[action];
     app.route({
       method,
       url: path,
-      handler: async (request, reply) => {
-        const token = await auth[action](credentials.parse(request.body ?? {}));
-        setCookie(request, reply, token, SESSION_MS / 1000);
-        return { data: null };
-      },
+      handler: async (request, reply) => ({ data: await run(request, reply) }),
+    });
+  };
+
+  for (const action of ["register", "login"] as const) {
+    account(action, async (request, reply) => {
+      const token = await auth[action](credentials.parse(request.body));
+      setCookie(request, reply, token, SESSION_MS / 1000);
+      return null;
     });
   }
-  app.route({
-    method: ROUTES.logout.method,
-    url: ROUTES.logout.path,
-    handler: (request, reply) => {
-      const session = requireSession(request);
-      auth.logout(session);
-      for (const tab of streams.get(session.key) ?? []) tab.close(SIGNED_OUT);
-      setCookie(request, reply, "", 0);
-      return reply.send({ data: null });
-    },
+  account("logout", (request, reply) => {
+    const session = requireSession(request);
+    auth.logout(session);
+    closeStreams(session.key);
+    setCookie(request, reply, "", 0);
+    return null;
+  });
+  account("requestReset", (request) =>
+    auth.requestReset(credentials.pick({ email: true }).parse(request.body)),
+  );
+  account("resetPassword", async (request, reply) => {
+    const body = credentials.pick({ password: true }).extend(linkBody.shape).parse(request.body);
+    const { token, ended } = await auth.resetPassword(body);
+    ended.forEach(closeStreams);
+    setCookie(request, reply, token, SESSION_MS / 1000);
+    return null;
+  });
+  account("sendVerification", (request) => auth.sendVerification(requireSession(request)));
+  account("verifyEmail", (request) => {
+    const userId = auth.verifyEmail(linkBody.parse(request.body));
+    // Other tabs still ask to confirm.
+    workspaces.get(userId).store.notify();
+    return null;
   });
 
   const register = <A extends StudioAction>(action: A) => {
@@ -202,7 +233,7 @@ export function createApp({ auth, workspaces, llmInfo }: Deps) {
     });
   };
   const isStudioAction = (action: string): action is StudioAction =>
-    !["register", "login", "logout"].includes(action);
+    !(ACCOUNT_ACTIONS as readonly string[]).includes(action);
   for (const action of Object.keys(ROUTES)) if (isStudioAction(action)) register(action);
 
   return app;

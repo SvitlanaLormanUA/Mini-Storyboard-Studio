@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
 import type { LlmInfo } from "../shared/types.ts";
+import type { MailConfig } from "./mailer.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 export const ENV_FILE = join(ROOT, ".env");
@@ -36,6 +37,11 @@ export function readConfig() {
   return {
     port: Number(get("PORT")) || 3001,
     llm: { baseUrl: get("LLM_BASE_URL") ?? preset?.baseUrl ?? "", apiKey, model },
+    mail: {
+      smtpUrl: get("SMTP_URL") ?? "",
+      from: get("MAIL_FROM") ?? "Mini Storyboard Studio <noreply@localhost>",
+      appUrl: (get("APP_URL") ?? "http://localhost:5173").replace(/\/+$/, ""),
+    } satisfies MailConfig,
     llmInfo: { provider, model, demo, ready: demo || apiKey !== "" } satisfies LlmInfo,
   };
 }

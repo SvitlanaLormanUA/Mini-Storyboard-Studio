@@ -5,9 +5,11 @@ import type { AppState, Scene } from "../../shared/types.ts";
 import { call } from "./api.ts";
 import { Board } from "./components/Board.tsx";
 import { BreakdownFailed, BreakdownRunning } from "./components/BreakdownStatus.tsx";
+import { EmailLink, readEmailLink } from "./components/EmailLink.tsx";
 import { SceneForm } from "./components/SceneForm.tsx";
 import { SignIn } from "./components/SignIn.tsx";
 import { ThemeButton } from "./components/ThemeButton.tsx";
+import { VerifyNotice } from "./components/VerifyNotice.tsx";
 import { Combobox } from "./ui/Combobox.tsx";
 import { useAct, useAppState, useHash } from "./hooks.ts";
 import { Button } from "./ui/shadcn/button.tsx";
@@ -16,6 +18,9 @@ const NEW = "new";
 
 export function App() {
   const { state, online, signedOut, onSignIn } = useAppState();
+  const [hash] = useHash();
+  const link = readEmailLink(hash);
+  if (link) return <EmailLink key={link.token} {...link} />;
   if (signedOut) return <SignIn onSignIn={onSignIn} />;
   if (!state) {
     return (
@@ -83,6 +88,8 @@ function Workspace({ state, online }: { state: AppState; online: boolean }) {
           </nav>
         )}
       </header>
+
+      {!user.verified && <VerifyNotice user={user} act={act} />}
 
       {(!online || error) && (
         <div
